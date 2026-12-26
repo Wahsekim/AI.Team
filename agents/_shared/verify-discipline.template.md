@@ -78,6 +78,6 @@ Before ANY commit that names paths (`git commit <pathspec>`), run
 `git diff --cached --stat`: if the index holds unrelated staged changes, commit
 them separately (or unstage them) FIRST — a pathspec commit silently drops
 index-only intent for the paths it does not name. Do not blanket-ban pathspec
-commits. Report the landing
+commits; inspect staged intent and preserve unrelated work. Report the landing
 as `delivery: {status, ref}` (engine worker contract): a denied commit is
 `status: failed` with the exact denial text, never a note under a green tick.

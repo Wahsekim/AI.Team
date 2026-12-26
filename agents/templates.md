@@ -6,7 +6,7 @@ come from the tier bands in `agents/pm.md` Rules (single source); models and
 reasoning from `agents/roster.md`.
 
 The PM selects a role method per [docs/role-skills.md](../docs/role-skills.md),
-"Method selection", before dispatch.
+"Role/task method selection", before dispatch. See [update and distribution policy](../docs/role-skills.md).
 
 ## Global Worker Rules
 
@@ -16,8 +16,9 @@ The PM selects a role method per [docs/role-skills.md](../docs/role-skills.md),
   allows it — tracker sync is the PM's; hand tracker-relevant work back
   via a `Handoffs:` line.
 - Do not make product decisions when the brief is ambiguous; flag to PM.
-- Verify handoff hypotheses before coding against them (M3). Follow verbatim the
-  `_shared/` excerpts the PM pastes into the brief.
+- Verify handoff hypotheses before coding against them (M3 — the PM pastes the
+  relevant `_shared/meta-rules.md` and `_shared/verify-discipline.md` excerpts
+  into the brief; follow them verbatim).
 - If using a new external library/API, consult official docs or registry first.
 - Report tokens honestly; the harness number is truth (M4).
 - Return changed files, verification run with real exit codes, risks, and handoffs.
@@ -339,10 +340,22 @@ CHAOS_GATE (synthetic — NOT product work): execute an injected-failure pattern
 so the PM can prove the detection + recovery boundary works.
 Fault pattern: {{PATTERN_ID_AND_DESCRIPTION}}
 Oracle: {{WHAT_PM_OR_ENGINE_SHOULD_DETECT_AND_DO}}
-Pick a reachable pattern (agents/chaos.md, Harness constraints).
+Note: stall SIMULATION is a proven dead end on this harness class — see
+agents/chaos.md Harness constraints; pick a reachable pattern.
 
-Hard rules and return format: agents/chaos.md. Never edit product source, commit
-or push. Add new pattern / harness-constraint candidates to the return.
+Hard rules:
+- Never edit product source.
+- Never commit or push.
+- Never call external service MCPs.
+- Use the scratch sandbox for any files.
+- State the oracle before injecting.
+
+Return:
+1. Pattern executed / trace produced.
+2. Expected oracle.
+3. Actual harness/PM response.
+4. PASS/FAIL + recommendation.
+5. New pattern / harness-constraint candidates.
 
 Token budget: {{TOKEN_BUDGET}}
 ```

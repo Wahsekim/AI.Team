@@ -1,14 +1,22 @@
 # Portable Workflow Catalog
 
-The project-neutral workflows of the kit, used during bootstrap, audit and
-agent deployment validation. An entry gives trigger, owner, steps and evidence.
-Where another file holds the steps, the entry names the place and adds only
-what that place does not say.
+This catalog preserves the project-neutral workflows extracted from
+the source team workspace. It is the workflow inventory used during bootstrap, audit, and
+agent deployment validation.
 
-These stay in `profiles/stack.md`, `profiles/project.md`, never here:
-framework file names, commands, package manager and test runner; deployment
-host, port, LAN and OS assumptions; product language, domain vocabulary and
-ticket prefixes; UI design system details; tracker provider and field names.
+## Portability Rule
+
+A portable workflow defines:
+
+- trigger;
+- owner;
+- required role files;
+- stack-neutral steps;
+- evidence to write;
+- escalation rule.
+
+Stack-specific commands, framework conventions, local deployment facts, and
+project vocabulary live in `profiles/stack.md` and `profiles/project.md`.
 
 ## Workflow Status
 
@@ -40,7 +48,9 @@ not delete a portable workflow just because a project does not use it yet.
 - Trigger: owner says `start {{PROJECT_NAME}}`, `stop {{PROJECT_NAME}}`,
   `resume {{PROJECT_NAME}}`, or unresolved `start team`.
 - Owner: PM.
-- Steps: `CLAUDE.md`, PM Start Protocol; one bounded cycle; report; sleep.
+- Steps: load `CLAUDE.md`, profiles, charter, PM prompt, workflow catalog,
+  lifecycle, PM decisions, memory, lessons, roster, and ADR index; run one
+  bounded cycle; report; sleep.
 - Evidence: lifecycle close entry, PM decision close line, memory delta.
 
 ### WF-02 Kanban Pull And Backlog Grooming
@@ -48,7 +58,8 @@ not delete a portable workflow just because a project does not use it yet.
 - Trigger: PM cycle with no explicit owner task.
 - Owner: PM.
 - Required roles: PM; Architect/UX/QA as needed.
-- Steps: `agents/pm.md` step 3.
+- Steps: pull highest ready item; if Ready is empty, groom Backlog; if Backlog is
+  empty, create small risk-ordered tickets from docs and current project state.
 - Evidence: tracker update or local ticket ledger, PM decision dispatch line.
 
 ### WF-03 Dispatch Brief Construction
@@ -66,31 +77,34 @@ not delete a portable workflow just because a project does not use it yet.
 - Owner: PM; Coach may refine overlays.
 - Steps: resolve base-agent source; write `base_agent_root`,
   `base_agent_path`, or `synthetic`; keep project overlay in `agents/<role>.md`;
-  one project-scoped wrapper per active role, with model, reasoning effort and
-  token budget set, never the main session's all-purpose worker defaults
-  (`docs/bootstrap-validation.md`, item 8).
+  generate concrete `.claude/agents/<project>-<role>.md` wrappers when using
+  Claude subagents; set model, reasoning effort, and token budget in wrapper
+  frontmatter or dispatch brief; do not let active roles inherit the main
+  session's all-purpose worker defaults.
 - Evidence: role file and wrapper file.
 
 ### WF-05 Lifecycle, PM Ledger, Memory, Messages
 
 - Trigger: every PM cycle and every dispatch.
 - Owner: PM.
-- Steps: `agents/pm.md`, Output Discipline; `messages/` stores durable
-  inter-agent notes when needed.
+- Steps: lifecycle stores full dispatch and close artifact; `pm-decisions.md`
+  stores terse dispatch/close lines; `memory/pm.md` stores counters and
+  next-wake state; `messages/` stores durable inter-agent notes when needed.
 - Evidence: append-only entries.
 
 ### WF-06 Token Estimate, Cap, And Variance Calibration
 
 - Trigger: every dispatch and close.
 - Owner: PM; Coach watches drift.
-- Steps: `agents/pm.md` steps 5, 9 and 10, and its recalibration protocol.
+- Steps: estimate before dispatch; split work above hard cap; close with actual
+  tokens and variance; update tier guidance when repeated variance appears.
 - Evidence: lifecycle variance, memory counter, Coach lesson if pattern repeats.
 
 ### WF-07 Empty-Loop And Progress Guard
 
 - Trigger: PM cycle start or repeated no-op cycle.
 - Owner: PM.
-- Steps: `agents/pm.md` step 2; reject cycles that only read, restate,
+- Steps: compare recent lifecycle entries; reject cycles that only read, restate,
   or reassign without progress; choose a divergent next action or escalate.
 - Evidence: lifecycle note with the concrete next action.
 
@@ -98,8 +112,8 @@ not delete a portable workflow just because a project does not use it yet.
 
 - Trigger: failed retry, tool hang, repeated MCP error, or same agent failure.
 - Owner: PM.
-- Steps: `agents/pm.md` step 12; change agent, scope, tool, or verification
-  method; use timeout-capable alternatives for fragile tools.
+- Steps: do not repeat the same failing action; change agent, scope, tool, or
+  verification method; use timeout-capable alternatives for fragile tools.
 - Evidence: lifecycle close explains what changed before retry.
 
 ### WF-09 Code-Shipping Verification Gate
@@ -107,31 +121,35 @@ not delete a portable workflow just because a project does not use it yet.
 - Trigger: code, config, schema, migration, UI, build, or runtime behavior
   changed.
 - Owner: QA verifies; PM enforces.
-- Steps: worker proposes test evidence; PM dispatches QA or runs configured gate
-  (`agents/pm.md` step 11); not Done until verification passes or owner accepts
-  a documented exception.
+- Steps: worker proposes test evidence; PM dispatches QA or runs configured gate;
+  code-shipping work is not Done until verification passes or owner accepts a
+  documented exception.
 - Evidence: QA result, command output summary, screenshots when UI is involved.
 
 ### WF-10 Same-Session Fix And Retest
 
 - Trigger: verification fails but fix is narrow and still within the cycle cap.
 - Owner: PM.
-- Steps: `agents/pm.md` steps 11 and 12.
+- Steps: send the same worker a focused fix brief with failed evidence; retest
+  with the same gate; stop if the retry would repeat the same failure mode.
 - Evidence: lifecycle retry entry with failure and retest result.
 
 ### WF-11 Three-Round Escalation
 
 - Trigger: third verification round-trip on the same ticket.
 - Owner: PM.
-- Steps: `agents/pm.md` step 13.
+- Steps: stop chaining workers; report to owner with bugs fixed, bugs remaining,
+  failed or untested checks, and recommended call: ship with follow-up, continue,
+  split, or drop.
 - Evidence: `Needs Decision` tracker state or owner report.
 
 ### WF-12 Direct Verification Exceptions
 
 - Trigger: QA procedural failure loops or contradictory observable claims.
 - Owner: PM.
-- Steps: `agents/pm.md`, Direct-verify; do not use this to bypass real runtime
-  proof.
+- Steps: use direct verification only for read-only/static checks, or for an
+  emergency when QA failed procedurally twice and token burn is already material;
+  do not use this to bypass real runtime proof.
 - Evidence: PM note naming why direct verification was allowed.
 
 ### WF-13 External Library And API Verification
@@ -147,9 +165,10 @@ not delete a portable workflow just because a project does not use it yet.
 ### WF-14 Worker MCP Boundary
 
 - Trigger: task involves issue tracker, external service, or network-bound MCP.
-- Owner: PM, who owns tracker sync and external service coordination.
-- Steps: `CLAUDE.md`, Hard Rules; workers use local repo tools unless explicitly
-  permitted.
+- Owner: PM.
+- Steps: PM owns tracker sync and external service coordination; workers use
+  local repo tools unless explicitly permitted; autonomous loops avoid
+  network-bound MCPs where hangs cannot be bounded.
 - Evidence: brief states allowed tools.
 
 ### WF-15 Watchdog, Heartbeat, And Hang Visibility
@@ -183,17 +202,23 @@ not delete a portable workflow just because a project does not use it yet.
 - Trigger: major release prep, repeated reliability issues, or configured cycle
   interval.
 - Owner: PM; Security, QA, Auditor, Chaos may participate.
-- Steps: charter, Hardening Wave; focused tickets for verification gaps, error
-  handling, security, data safety, performance, and process reliability.
+- Steps: run focused hardening tickets for verification gaps, error handling,
+  security, data safety, performance, and process reliability.
 - Evidence: hardening report and ADRs for policy changes.
 
 ### WF-19 Coach / Agent Improver Loop
 
-- Trigger: `agents/pm.md` step 14: triggers drained BATCHED, never one spawn per
-  trigger, never calendared.
+- Trigger: queued coaching triggers drained BATCHED (variance threshold,
+  harness violation, repeated failure, owner request; in specialist mode also
+  10+ entries) — never one spawn per trigger, never calendared. In a
+  Router/Worker team `settle` lists them, and each one is an event.
 - Owner: Coach.
-- Steps: `agents/coach.md`; edit overlays/templates only within authority;
-  never add/remove members unilaterally.
+- Steps: analyze evidence and the PM-run `lessons-stats.sh` output in the
+  brief; append one index line per lesson to `agents/lessons.md` AND land the
+  rule in the owning overlay or `_shared/` file; consolidate recurring lesson
+  families into meta-rules or band rows (Coach owns index curation); edit
+  overlays/templates only within authority; never add/remove members
+  unilaterally.
 - Evidence: index line, rule landed in owning file, lifecycle citation.
 
 ### WF-20 Auditor / Process Reviewer Loop (Mode 2 — periodic only)
@@ -203,7 +228,10 @@ not delete a portable workflow just because a project does not use it yet.
   a Router/Worker team the `code` reviewer does it for every batch (ADR 0011,
   amendment of 2026-12-22).
 - Owner: Auditor.
-- Steps: the `agents/auditor.md` checklist.
+- Steps: review per the `agents/auditor.md` checklist — PM hygiene, handoffs,
+  lifecycle quality, ADR coherence, tier-model integrity, backlog dynamics,
+  overlay drift, meta:product token ratio (flag > 0.5), primer-vs-charter
+  drift.
 - Evidence: one-page GREEN/AMBER/RED audit note; hardening counter reset on
   recon completion.
 
@@ -211,9 +239,9 @@ not delete a portable workflow just because a project does not use it yet.
 
 - Trigger: proposed new role, repeated unmet responsibility, or owner request.
 - Owner: PM + Coach + Auditor; owner ratifies.
-- Steps: `docs/staffing.md`, Hire/retire protocol; prefer improving overlays
-  before adding people; update templates and lessons too; preserve stable names
-  unless owner changes them.
+- Steps: require evidence; prefer improving overlays before adding people; update
+  roster, role file, templates, lessons, and ADR; preserve stable names unless
+  owner changes them.
 - Evidence: ADR and roster entry.
 
 ### WF-22 One-Shot Security Review
@@ -230,8 +258,13 @@ not delete a portable workflow just because a project does not use it yet.
 - Trigger: every engine batch (guardian verify-node); any non-listed halt of a
   count-directed loop (halt-investigation auto-fire); new/changed loop
   machinery (chaos gate); token-burn or recovery-rule work; owner request.
-- Owner: Chaos role.
-- Steps: the missions in `agents/chaos.md`.
+- Owner: Chaos role (`agents/chaos.md`).
+- Steps: guardian audits engine batches for runaway / missed-halt /
+  budget-gate correctness / dropped fix-retests; halt-investigation traces
+  every rationalization before a non-listed halt; chaos gate injects failures
+  into loop machinery to prove fail-closed behavior. Note: deterministic stall
+  SIMULATION is a proven dead end on this harness class — test reachable
+  patterns only.
 - Evidence: guardian verdict logged in lifecycle; pattern/harness-constraint
   note; recovery result.
 
@@ -275,7 +308,9 @@ not delete a portable workflow just because a project does not use it yet.
 
 ### WF-28 Owner Escalation / Needs Decision
 
-- Trigger: `agents/pm.md`, Owner Escalation; also an irreversible choice.
+- Trigger: ambiguous product direction, charter conflict, security/data-loss
+  risk, irreversible choice, token cap conflict, agent disagreement, or
+  three-round escalation.
 - Owner: PM.
 - Steps: stop autonomous action; present options and recommendation; mark tracker
   `Needs Decision` when available.
@@ -306,6 +341,22 @@ not delete a portable workflow just because a project does not use it yet.
 - Trigger: owner count directive ("run N rounds") with a pre-scopable plan.
 - Owner: PM invokes; Chaos guardian audits; QA gates code-shipping iters.
 - Required roles: PM, QA, Chaos.
-- Steps: `agents/pm.md`, Engine Mode.
+- Steps: PM pre-scopes the plan attended; invokes
+  `.claude/workflows/run-n-rounds.js` with `{rounds, plan, date,
+  nextLifecycleNumber, budgetCeilingTokens}`; engine owns count bound + Q5
+  budget gate + fail-closed verifier gate + guardian node; PM reconciles per
+  `docs/engine.md` (paste-verbatim log blocks, per-iter pm-decisions lines,
+  fix-retest drain, tracker sync, Q3/Q4 attestation).
 - Evidence: `### BATCH` lifecycle block, messages log block, guardian verdict
   entry, pm-decisions per-iter lines.
+
+## Non-Portable Items
+
+These stay in stack or project profiles:
+
+- framework-specific file names and commands;
+- deployment host, port, LAN, and OS assumptions;
+- product language, domain vocabulary, and ticket prefixes;
+- package manager and test runner commands;
+- UI design system details;
+- tracker provider and field names.

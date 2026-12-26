@@ -1,8 +1,7 @@
 # Bootstrap Validation
 
-The PM runs this once, before the first real dispatch on a project
-(`agents/pm.md`). Verify the team deployment AGAINST THE FILESYSTEM (never
-against a claim in another file):
+Before the first real dispatch on a project, verify the team deployment
+AGAINST THE FILESYSTEM (never against a claim in another file):
 
 1. `charter.md` exists (instantiated from `charter.template.md`, first-start
    placeholders resolved) and `CLAUDE.md` is localized.

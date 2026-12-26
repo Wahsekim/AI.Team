@@ -401,8 +401,6 @@ team's hook and its wrappers:
 - On a Mac it is started with `caffeinate -i`, or the machine can sleep.
 - The owner's user settings apply to it too (`docs/claude-integration.md`,
   "Your Own Claude Code Settings").
-- In step 4 it attests `"coverage": "partial"` and says in `notes` that no
-  owner channel existed.
 
 ### Launch script
 

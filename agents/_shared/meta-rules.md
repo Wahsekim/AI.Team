@@ -20,8 +20,17 @@ Size a brief by THREE cost drivers, not by edit-surface size:
 Bias UP when in doubt; apply a +30-50% novelty buffer when the brief shape has
 no precedent in the band table.
 
-Band values live ONLY in `agents/pm.md` -> Rules -> Tier calibration; variance
-triggers and their batching in the charter, Cost Discipline.
+### Calibration framework (not absolute values)
+
+The canonical band table lives ONLY in `agents/pm.md` -> Rules -> Tier
+calibration. It ships as START bands - **recalibrate from your first 10
+dispatches**; band values are project- and model-specific, only the sizing
+logic above is universal.
+
+Variance-trigger batching rule: `|actual - estimated| / estimated` above the
+charter variance threshold QUEUES a coaching trigger with a stated reason;
+triggers are BATCHED and drained in one Coach dispatch at session/loop end or
+after several accumulate - never one Coach spawn per trigger.
 
 ## M2 - Verify Against Clean State
 
@@ -58,8 +67,8 @@ fact.
 
 ## M4 - Self-Report Distrust
 
-Worker token/progress self-reports bias heavily optimistic. Trust
-harness-measured numbers ONLY
+Worker token/progress self-reports bias heavily optimistic — a model-level
+property of LLM agents, not a project quirk. Trust harness-measured numbers ONLY
 for variance, tier calibration, and coaching triggers; self-report is a
 feel-of-effort signal. When self-report vs harness diverges >30%, dual-record
 both in the lifecycle Notes. The same distrust applies to "within budget" and
@@ -72,8 +81,8 @@ browser / real client, production-like profile and data path, real data markers
 in the response body - not just a 200 status. Green test suites are Signal A -
 necessary, never sufficient. Session close requires Signal B: a
 production-like smoke plus the 4-question owner-perspective scan
-(visual / auth / data path / performance). A and B, never one standing in for
-the other.
+(visual / auth / data path / performance). Two-signal close: A and B, never one
+standing in for the other.
 
 ## M6 - Defect-Class Sweep
 
