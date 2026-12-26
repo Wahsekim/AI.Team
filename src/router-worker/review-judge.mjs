@@ -242,16 +242,16 @@ export function checkFindings(report, reviewer, gap) {
       gap('REVIEW_FINDING_TICKET', `${name}: a finding of ${reviewer} on ${plain(String(finding.ticket))} has the id ${plain(prefix)}<n>`);
   }
 }
-// ADR 0012, decision 2: a failed rule names its HIGH findings of the ticket by id, and each HIGH finding is named by its failed rule.
+// ADR 0012, decision 2: a failed rule rests on the HIGH findings of the ticket filed under it and on those its row names; a finding
+// is filed under a failed rule. The ticket's final verdict is by finding, so the rows' links are checked here and not recorded.
 function linkFindings(id, brief, rows, mine, gap) {
-  const named = new Set();
-  for (const [i, rule] of brief.ruleIds.entries()) if (rows[i]?.result === 'fail') {
-    const ids = Array.isArray(rows[i].findings) ? rows[i].findings : [], known = ids.filter(name => typeof name === 'string' && mine.some(entry => entry?.rule === rule && same(entry.id, name)));
-    if (!ids.length || known.length < ids.length) gap('REVIEW_FINDING_UNLINKED', `Ticket ${id}: the failed rule ${rule} names in findings the id of each of its HIGH findings on this ticket, and only those`);
-    for (const name of known) named.add(String(name).toLowerCase());
+  const failed = brief.ruleIds.filter((_, i) => rows[i]?.result === 'fail');
+  for (const rule of failed) {
+    const names = [rows[brief.ruleIds.indexOf(rule)].findings ?? []].flat(), stray = names.filter(name => !(typeof name === 'string' && mine.some(entry => same(entry?.id, name))));
+    if (stray.length) gap('REVIEW_FINDING_UNLINKED', `Ticket ${id}: the failed rule ${rule} names ${stray.map(name => plain(typeof name === 'string' ? name : JSON.stringify(name))).join(', ')}, no HIGH finding of this ticket in the report; add the finding or correct the id`);
+    else if (!names.length && !mine.some(entry => entry?.rule === rule)) gap('REVIEW_FINDING_UNLINKED', `Ticket ${id}: the failed rule ${rule} has no HIGH finding; report one with this rule, or name in the rule's findings the id of the finding that also fails it`);
   }
-  const loose = mine.filter(entry => !(typeof entry?.id === 'string' && named.has(entry.id.toLowerCase())));
-  if (loose.length) gap('REVIEW_FINDING_UNLINKED', `Ticket ${id}: ${loose.map(entry => plain(String(entry?.id))).join(', ')} named by no failed rule; a HIGH finding goes with a failed rule`);
+  for (const entry of mine) if (!failed.includes(entry?.rule)) gap('REVIEW_FINDING_UNLINKED', `Ticket ${id}: the HIGH finding ${plain(String(entry?.id))} is filed under ${plain(String(entry?.rule))}, which the report does not give as fail for this ticket; report the rule as fail, or file the finding under a failed rule`);
 }
 
 const oneLine = text => filled(text) && !/[\r\n]/.test(text.trim());

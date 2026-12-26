@@ -159,7 +159,7 @@ export const REPORT = (reviewer, briefDigest) => ({ schemaVersion: 1, reviewer, 
 // ADR 0012, decisions 2 and 3: a batch review's report, with its HIGH findings in full and its LOW findings listed per ticket.
 export const BATCH_REPORT = (reviewer, briefDigest) => { const id = `${reviewer[0].toUpperCase()}-<ticket id>-1`; return { schemaVersion: 2, reviewer, briefDigest,
   filesRead: [{ path: '<flagged path>', read: true }],
-  rules: [{ rule: '<rule id>', ticket: '<ticket id>', result: 'pass|fail|not-checked', file: '<path>', line: 1, note: '<what was checked>', findings: [`<on fail: ${id}, the id of each HIGH finding on this rule>`] }],
+  rules: [{ rule: '<rule id>', ticket: '<ticket id>', result: 'pass|fail|not-checked', file: '<path>', line: 1, note: '<what was checked>', findings: [`<on fail: ${id}, the id of each HIGH finding on this rule; one defect that fails several rules is one finding, filed under one of them and named here by each>`] }],
   items: [{ ticket: '<ticket id>', verdict: 'GREEN|AMBER|RED', finding: '<summary>', low: [{ concern: '<a LOW finding, one line>', rule: '<the id of the rule it is about, or null>', stillPasses: '<why the concern does not fail that rule, one line; null when rule is null>' }] }],
   findings: [{ id, rule: '<the failed rule id>', ticket: '<ticket id>', file: '<path>', line: 1, risk: '<one line>', blastRadius: '<one line>', cost: '<one line>', gain: '<one line>',
     closure: '<a condition that shows the finding closed, and can be shown false>', fix: '<fix>', control: { detects: '<what a control would detect>', variation: '<one nearby variation it must also catch>', toolCanDetect: true } }],

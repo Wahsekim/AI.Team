@@ -67,6 +67,14 @@ test('the first-answer validator holds a LOW finding to the same shape as the in
   assert.equal(earlier(withLow('the token name is generic')), true, 'a brief the earlier kit made asked for lines of text');
 });
 
+test('the first-answer validator accepts one HIGH finding that two failed rules name, and names the id it cannot resolve', t => {
+  const TESTS = 'kit.sec.tests', valid = firstValidator({ ...briefRecord, ruleIds: [RULE, TESTS] }, productOf(t)), row = validReport().rules[0];
+  const naming = findings => ({ ...validReport(), rules: [row, { ...row, rule: TESTS, findings }] });
+  assert.equal(valid(naming(['S-US-01-1'])), true);
+  assert.match(valid(naming(['S-US-01-2'])), /^REVIEW_FINDING_UNLINKED: Ticket US-01: the failed rule kit\.sec\.tests names S-US-01-2, /);
+  assert.match(valid(naming([])), /^REVIEW_FINDING_UNLINKED: Ticket US-01: the failed rule kit\.sec\.tests has no HIGH finding/);
+});
+
 const IDS = ['T-1', 'T-2'], RULES = Array.from({ length: 7 }, (_, i) => `kit.sec.rule-${i + 1}`);
 const judgedBy = (t, { ids = IDS, rules = RULES } = {}) => firstValidator({ ...briefRecord, ruleIds: rules, tickets: ids.map(id => ({ ...briefRecord.tickets[0], id })) }, productOf(t));
 const reportOn = (resultOf, { ids = IDS, rules = RULES } = {}) => ({ ...validReport(), findings: [], rules: ids.flatMap(ticket => rules.map((rule, i) => ({ rule, ticket, result: resultOf(ticket, i), file: null, line: null, note: 'looked for it', findings: [] }))),

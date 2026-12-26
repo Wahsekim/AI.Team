@@ -117,9 +117,13 @@ offline on transcript fixtures.
   finding in `findings`: `{id, rule, ticket, file, line, risk, blastRadius,
   cost, gain, closure, fix, control: {detects, variation, toolCanDetect}}`,
   the id `<S|A>-<ticket>-<n>` unique in the report, `line` a positive
-  integer, `control.variation` the one nearby variation. A failed rule row
-  names its findings' ids in `findings`, and every finding is named by the
-  failed rule row of its rule and ticket. Each item lists its LOW findings
+  integer, `control.variation` the one nearby variation. A failed rule rests
+  on the findings filed under it (their `rule`) and on those its row names in
+  `findings`, which may be filed under another failed rule of the ticket: one
+  defect that fails several rules is one finding. The kit joins both sides, so
+  a row may name nothing when a finding gives its rule, and a finding need not
+  be named by a row. The link is checked and not recorded: the ticket's final
+  verdict follows the results of all its findings. Each item lists its LOW findings
   (an AMBER concern, a remark) in `low`; `AMBER` lists at least one. A LOW
   finding is `{concern, rule, stillPasses}`: `concern` is one line; `rule` is
   the id of the rule of the brief it is about, or null when it is about none;
@@ -131,7 +135,10 @@ offline on transcript fixtures.
   The brief record carries `lowNamesRule: true`; a report for a brief without
   it, made by an earlier kit, lists one line of text per LOW finding. Refusal codes besides those below: `REVIEW_FINDING_FIELD`,
   `REVIEW_FINDING_DUPLICATE`, `REVIEW_FINDING_TICKET` (an id naming another
-  ticket or reviewer), `REVIEW_FINDING_UNLINKED`, `REVIEW_RULE_UNKNOWN` (a
+  ticket or reviewer), `REVIEW_FINDING_UNLINKED` (a failed rule
+  names an id that is no finding of the ticket in the report, a failed rule has
+  no finding, a finding is filed under a rule that did not fail for its ticket,
+  or a finding names no ticket of the brief), `REVIEW_RULE_UNKNOWN` (a
   rule row on a ticket or rule the brief does not hold, or a LOW finding on
   such a rule),
   `REVIEW_RULE_DUPLICATE` (a rule reported in more than one row of a ticket);

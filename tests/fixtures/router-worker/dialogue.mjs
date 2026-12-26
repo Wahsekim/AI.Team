@@ -9,10 +9,10 @@ export const SECRET = 'kit.sec.secret-in-code', BOUNDARIES = 'kit.arch.boundarie
 export const PATHS = ['src/authz.js', 'src/session.js'];
 
 // `high`: the HIGH findings of the first answer, as [ticket, rule] pairs; each is numbered on its ticket in order.
-// `code`: whether the code reviewer has passed the batch.
-export async function sealedReview(t, { high = [['US-01', SECRET]], code = true } = {}) {
+// `code`: whether the code reviewer has passed the batch; `shape`: a change to the first answer's report.
+export async function sealedReview(t, { high = [['US-01', SECRET]], code = true, shape = report => report } = {}) {
   const f = live(t), { open } = await runBatch(f, PATHS.map((path, i) => ticket(`US-0${i + 1}`, [path])), edits(PATHS));
-  const made = f.brief('security'), report = high.reduce((report, [id, rule]) => failing(report, id, rule), reportOf(made));
+  const made = f.brief('security'), report = shape(high.reduce((report, [id, rule]) => failing(report, id, rule), reportOf(made)));
   const transcript = transcriptOf(f, made, { report }), first = f.judge('security', transcript);
   if (code) codePassed(f);
   return { f, open, made, transcript, first,

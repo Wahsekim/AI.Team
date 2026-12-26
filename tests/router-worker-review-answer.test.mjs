@@ -43,6 +43,22 @@ test('withdrawn clears a finding, lowered makes it a LOW the PM decides, kept se
   assert.deepEqual(committed.held.map(entry => [entry.ticket, entry.reason]), [['US-02', 'held-for-owner']]);
 });
 
+test('a ticket whose two failed rules rest on one finding is cleared with that finding, and stays held while another finding of either rule is open', async t => {
+  const ACCESS = 'kit.sec.access-check', alsoFails = report => ({ ...report, rules: report.rules.map(row => row.ticket === 'US-01' && row.rule === ACCESS ? { ...row, result: 'fail', findings: ['S-US-01-1', ...(row.findings ?? [])] } : row) });
+  for (const [high, answer, verdict] of [
+    [[['US-01', SECRET]], 'withdrawn', 'passed'], [[['US-01', SECRET]], 'lowered', 'passed'], [[['US-01', SECRET]], 'kept', 'held-for-owner'],
+    [[['US-01', SECRET], ['US-01', ACCESS]], 'withdrawn', 'rejected']]) {
+    const s = await sealedReview(t, { high, shape: alsoFails }), why = `${high.length} finding(s), the first ${answer}`;
+    assert.equal(s.first.outcome, 'accepted', JSON.stringify(s.first.refusals));
+    assert.deepEqual([...s.first.tickets[0].fails].sort(), [ACCESS, SECRET].sort(), why);
+    const objected = s.object({ contested: [contest('S-US-01-1')] });
+    continueWith(s.transcript, objected.message, answerOf(objected, [said('S-US-01-1', answer)]));
+    assert.deepEqual(verdicts(s.answer()), [['US-01', verdict], ['US-02', 'passed']], why);
+    assert.equal(s.f.resolve().errors, undefined);
+    assert.deepEqual(s.f.commit().held.map(entry => [entry.ticket, entry.reason]), verdict === 'passed' ? [] : [['US-01', verdict]], why);
+  }
+});
+
 test('across reviewers held for the owner comes before rejected: Security keeps a contested HIGH, Architect has an uncontested one on the same ticket', async t => {
   const s = await sealedReview(t);
   const arch = s.f.brief('architect', ['US-01']);
