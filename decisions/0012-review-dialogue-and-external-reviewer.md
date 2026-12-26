@@ -1,7 +1,7 @@
 # ADR 0012: One objection round in a batch review, and an external reviewer
 
 Date: 2026-12-16
-Status: Accepted (ratified by the owner on 2026-12-16; reviewed by the external reviewer on 2026-12-16; decisions 19 to 21 amended by the owner on 2026-12-16 (reviewer boundary); decisions 18, 19 and 22 amended by the owner on 2026-12-17 (restart, credential, launch, continuity); decisions 19, 20, 22 and 24 amended by the owner on 2026-12-18 (read confinement, flagged files); decisions 18, 20 and 24 amended by the owner on 2026-12-24 (content scan withdrawn); decision 18 amended by the owner on 2026-12-25 (every rule of a ticket not checked); decisions 17, 18, 21 and 22 amended by the owner on 2026-12-25 (a `code` review in several calls); build rows 1 to 6 are merged, row 7 is not built, and the release flag of decision 16 is on since 2026-12-18, when the owner decided to release before the evidence of decision 24 is complete (PR #275))
+Status: Accepted (ratified by the owner on 2026-12-16; reviewed by the external reviewer on 2026-12-16; decisions 19 to 21 amended by the owner on 2026-12-16 (reviewer boundary); decisions 18, 19 and 22 amended by the owner on 2026-12-17 (restart, credential, launch, continuity); decisions 19, 20, 22 and 24 amended by the owner on 2026-12-18 (read confinement, flagged files); decisions 18, 20 and 24 amended by the owner on 2026-12-24 (content scan withdrawn); decision 18 amended by the owner on 2026-12-25 (every rule of a ticket not checked); decisions 17, 18, 21 and 22 amended by the owner on 2026-12-25 (a `code` review in several calls); decision 15 amended by the owner on 2026-12-26 (default of `maxPromptBytes`); build rows 1 to 6 are merged, row 7 is not built, and the release flag of decision 16 is on since 2026-12-18, when the owner decided to release before the evidence of decision 24 is complete (PR #275))
 
 ## Context
 
@@ -754,6 +754,17 @@ accepted cost are the kit's own. They were written during the
 build and its review to keep decision 18 (one launch at most, and the internal
 reviewer on any failure) and decision 10 (a second answer that is not obtained
 goes to the owner), and were not put to the owner one by one.
+
+## Amendment of decision 15 (ratified by the owner on 2026-12-26)
+
+- **Default.** The owner set the default of `maxPromptBytes` to 600,000 bytes.
+  It was 400,000. The owner decided this before the fixtures of decision 24
+  exist.
+- **Why.** Reviews with payloads between the two values went to the internal
+  reviewer because they were over the limit.
+- **Kept.** The allowed range stays 100,000 to 1,200,000. An existing
+  `profiles/external-reviewer.json` keeps its value. The default stays
+  provisional until the fixtures of decision 24 set it.
 
 ## Review
 

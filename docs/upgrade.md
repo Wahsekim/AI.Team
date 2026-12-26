@@ -120,6 +120,7 @@ repository pinned by `kit.lock`. Run everything from the instance root.
 | Damaged batch records in the dashboard | Changes with the kit; no file to edit. An open `rw-batch.json` that gives the run id of an archived batch and is not the same record is named, and the archived batch stays in the list. Without a `return.json`, a ticket whose journal holds only a prepare is no longer shown at work because of the tool log |
 | The refusal `REVIEW_TRANSCRIPT_NO_OPEN` | Changes with the kit; no file to edit. Same refusal. When the transcript holds a report, it now says that only the Reads before the report's message count |
 | `settle --run` of an open batch whose `rw-batch-after.json` was changed | Changes with the kit; no file to edit. It names `abort`, as `commit` does, where it named `after` |
+| The default of `maxPromptBytes` (live Router/Worker team, external reviewer on) | Now 600,000 bytes; it was 400,000. A team with no `profiles/external-reviewer.json` gets the new default. An existing file keeps its value, also when the kit wrote it with the old default: nothing rewrites it. To take the new value, the owner sets `maxPromptBytes` to 600000 in that file. The allowed range is still 100,000 to 1,200,000. A batch already open keeps the value it was opened with |
 
 A Router/Worker team: a batch delivers each worker its role file and the files
 that role defers to, and not `profiles/stack.md`, `profiles/project.md`,
