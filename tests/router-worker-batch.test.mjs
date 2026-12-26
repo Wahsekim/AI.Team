@@ -176,7 +176,7 @@ test('abort clears a batch that will not run, and what a before that died left b
 test('the limits in force are the ones the last ledger line binds: a hand edit, or a team that went live unbound, stops before until the owner confirms them', async t => {
   const f = live(t), one = batchOf(ticket('US-01', ['src/a.js'])), profilePath = join(f.root, 'profiles/team-mode.json'), stored = readFileSync(profilePath, 'utf8');
   const bound = JSON.parse(stored).limits, common = { teamRoot: f.kit, instanceRoot: f.root };
-  assert.match(f.read('pm-decisions.md'), new RegExp(`MODE SWITCH: from specialist to router-worker; .*; limits ${digest(bound)}\\.\\n`));
+  assert.match(f.read('pm-decisions.md'), new RegExp(`MODE SWITCH: from none to router-worker; .*; limits ${digest(bound)}\\.\\n`));
   // Lines that are not a switch or a change of limits never bind, whatever they quote.
   appendFileSync(join(f.root, 'pm-decisions.md'), `2026-11-20 BATCH x ABORTED: limits ${digest({ ...bound, attemptsPerTicket: 3 })}.\nfree text; limits sha256:${'0'.repeat(64)}.\n`
     + `2026-11-20 LIMITS CHANGED: attemptsPerTicket 1 -> 3; proposal sha256:${'1'.repeat(64)} was confirmed by a program that called the change directly, not at a terminal; limits ${digest({ ...bound, attemptsPerTicket: 3 })}.\n`);
@@ -251,7 +251,7 @@ test('before refuses, and leaves the lock free and the boundary closed, when the
   git(f.product, 'checkout', '-q', 'work'); mkdirSync(join(f.root, 'holiday'), { recursive: true }); writeFileSync(join(f.root, 'holiday/.switch-in-progress.json'), '{}');
   await refused(batchOf(ticket('US-01', ['src/a.js'])), /interrupted/);
   rmSync(join(f.root, 'holiday/.switch-in-progress.json'));
-  const specialist = fixture(t);
+  const specialist = fixture(t, { specialist: true });
   assert.match(refusal(await beforeBatch({ teamRoot: specialist.kit, instanceRoot: specialist.root, batch: batchOf(ticket('US-01', ['src/a.js'])) })).reason, /not live in Router\/Worker mode/);
 });
 

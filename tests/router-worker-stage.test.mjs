@@ -23,14 +23,15 @@ function instance(t, { versioned = false } = {}) {
   const base = realpathSync(mkdtempSync(join(tmpdir(), 'rw-stage-'))), root = join(base, 'fixture.team'), kit = join(root, 'kit');
   t.after(() => rmSync(base, { recursive: true, force: true }));
   const tracked = execFileSync('git', ['-C', ROOT, 'ls-files', '-co', '--exclude-standard'], { encoding: 'utf8' }).split('\n')
-    .filter(path => path && !/^(tests|src|docs\/design|\.github)\//.test(path));
+    .filter(path => path && !/^(tests|docs\/design|\.github)\//.test(path));
   for (const path of tracked) { mkdirSync(dirname(join(kit, path)), { recursive: true }); cpSync(join(ROOT, path), join(kit, path)); }
   if (versioned) { git(kit, 'init', '-q'); git(kit, 'add', '-A'); git(kit, 'commit', '-q', '-m', 'fixture kit'); }
-  const run = spawnSync('bash', [join(kit, 'scripts/bootstrap-team.sh'), '--mode', 'specialist', '--allow-deprecated-specialist', '--project-name', 'Tag List Fixture', '--product-repo', '/fixture-product-not-created', root], { encoding: 'utf8' });
+  const run = spawnSync('bash', [join(kit, 'scripts/bootstrap-team.sh'), '--mode', 'router-worker', '--project-name', 'Tag List Fixture', '--product-repo', '/fixture-product-not-created', root], { encoding: 'utf8' });
   assert.equal(run.status, 0, run.stdout + run.stderr);
-  // A specialist wrapper the instance had before the mode change.
+  // A roster and a wrapper the instance had before the draft.
+  writeFileSync(join(root, 'agents/roster.md'), '# An earlier roster\n');
   mkdirSync(join(root, '.claude/agents'), { recursive: true });
-  writeFileSync(join(root, '.claude/agents/tag-list-fixture-frontend.md'), '---\nname: "tag-list-fixture-frontend"\ndescription: "specialist"\nmodel: "opus"\n---\n\nSpecialist wrapper.\n');
+  writeFileSync(join(root, '.claude/agents/tag-list-fixture-frontend.md'), '---\nname: "tag-list-fixture-frontend"\ndescription: "earlier"\nmodel: "opus"\n---\n\nEarlier wrapper.\n');
   const roots = { teamRoot: kit, instanceRoot: root }, spec = draftSpecFixture(), { draft, errors } = draftTeam(spec, roots);
   assert.equal(errors, undefined, JSON.stringify(errors));
   return { base, root, kit, roots, spec, draft, staging: join(base, 'fixture.rw-staging') };
@@ -150,7 +151,6 @@ test('stage refuses unsafe destinations, a draft that does not verify, and kit m
 test('team-mode CLI: stage writes the staging copy and exits by validator verdict', t => {
   const f = instance(t), specPath = join(f.base, 'spec.json'), draftPath = join(f.base, 'fixture.rw-draft.json');
   writeFileSync(specPath, JSON.stringify(f.spec));
-  cpSync(join(ROOT, 'src'), join(f.kit, 'src'), { recursive: true });
   const cli = (...args) => spawnSync(process.execPath, [join(f.kit, 'scripts/team-mode.mjs'), ...args], { encoding: 'utf8', cwd: f.root });
   assert.equal(cli('draft', specPath, draftPath, '--instance', '.').status, 0);
   const pending = cli('stage', specPath, draftPath, f.staging, '--instance', '.');

@@ -28,7 +28,7 @@ const KIT = {
   'agents/lessons.template.md': '# Lessons\n',
   'memory/pm.template.md': '# PM Memory\n',
   'pm-decisions.template.md': '# PM Decisions\n',
-  'agents/backend.md': '# Backend\n\n## Base Agent\n\nsynthetic\n',
+  'agents/auditor.md': '# Auditor\n\n## Base Agent\n\nsynthetic\n',
   'agents/pm.md': '# PM v1\n',
   'config/router-worker/review-protocol.md': '# Review protocol v1\n',
   'agents/_seeds/INLINE_BASE_AGENT_MODE.template.md': '# Inline mode v1\n',
@@ -49,7 +49,9 @@ async function withUpgradeableInstance(fn) {
     await mkdir(upstream); await write(upstream, KIT)
     await git(upstream, 'init', '-q'); await git(upstream, 'add', '-A'); await git(upstream, 'commit', '-q', '-m', 'v1')
     await mkdir(root); await exec('git', ['clone', '-q', upstream, kit])
-    await exec('bash', [BOOTSTRAP, '--mode', 'specialist', '--allow-deprecated-specialist', '--project-name', 'Demo', '--roles', 'backend', root])
+    await exec('bash', [BOOTSTRAP, '--mode', 'router-worker', '--project-name', 'Demo', root])
+    // The team's own copy of a role file the kit ships.
+    await write(root, { 'agents/auditor.md': KIT['agents/auditor.md'] })
     return await fn({ upstream, root, kit })
   } finally { await rm(dir, { recursive: true, force: true }) }
 }
@@ -73,13 +75,13 @@ test('a kit upgrade fast-forwards with project state present and never touches f
   await withUpgradeableInstance(async ({ upstream, root, kit }) => {
     await appendFile(join(root, 'agents/lifecycle.md'), '\n## [001] Backend - project entry\n')
     await appendFile(join(root, 'pm-decisions.md'), '2026-11-12 T-1 -> Backend\n')
-    await writeFile(join(root, 'agents/backend.md'), '# Basile (Backend)\n\n## Base Agent\n\nsynthetic\n')
+    await writeFile(join(root, 'agents/auditor.md'), '# Adele (Auditor)\n\n## Base Agent\n\nsynthetic\n')
     await writeFile(join(root, 'CLAUDE.md'), 'start Demo, project edit\n')
-    const before = Object.fromEntries(await Promise.all(['agents/lifecycle.md', 'pm-decisions.md', 'agents/backend.md', 'CLAUDE.md', 'charter.md']
+    const before = Object.fromEntries(await Promise.all(['agents/lifecycle.md', 'pm-decisions.md', 'agents/auditor.md', 'CLAUDE.md', 'charter.md']
       .map(async f => [f, await readFile(join(root, f), 'utf8')])))
     await release(upstream, {
       'agents/lifecycle.template.md': '# Lifecycle v2\n\n## [001] kit entry\n', 'pm-decisions.template.md': '# PM Decisions v2\n',
-      'agents/backend.md': '# Backend v2\n\n## Base Agent\n\nsynthetic\n', 'CLAUDE.instance.template.md': 'v2 {{PROJECT_NAME}}\n',
+      'agents/auditor.md': '# Auditor v2\n\n## Base Agent\n\nsynthetic\n', 'CLAUDE.instance.template.md': 'v2 {{PROJECT_NAME}}\n',
       'charter.template.md': '# charter v2\n', '.claude/workflows/run-n-rounds.js': '// engine v2\n', 'agents/pm.md': '# PM v2\n',
     }, 'v2')
     await git(kit, 'pull', '-q', '--ff-only')
@@ -89,7 +91,7 @@ test('a kit upgrade fast-forwards with project state present and never touches f
     assert.equal(await readFile(join(root, 'kit.lock'), 'utf8'), `instance_schema=1\nkit_commit=${await head(upstream)}\n`)
     assert.equal(await readFile(join(root, '.claude/workflows/run-n-rounds.js'), 'utf8'), '// engine v2\n')
     for (const [f, content] of Object.entries(before)) assert.equal(await readFile(join(root, f), 'utf8'), content, `${f} must not change on upgrade`)
-    for (const seed of ['agents/lifecycle.template.md', 'pm-decisions.template.md', 'agents/backend.md', 'CLAUDE.instance.template.md', 'charter.template.md']) {
+    for (const seed of ['agents/lifecycle.template.md', 'pm-decisions.template.md', 'agents/auditor.md', 'CLAUDE.instance.template.md', 'charter.template.md']) {
       assert.match(out, new RegExp(`REVIEW - .*${seed.replace(/\./g, '\\.')}`), `changed seed ${seed} must be listed for manual porting`)
     }
     assert.doesNotMatch(out, /REVIEW - .*agents\/pm\.md/, 'kit-only files need no porting')
@@ -145,7 +147,7 @@ test('an instance deployed before the read scope gets .ignore and the read rule 
   })
 })
 
-test('a live Router/Worker team gets the owner-todo, command-exit and large-output hooks at its next pin, also when the pin is unchanged; a specialist team does not', async () => {
+test('a live Router/Worker team gets the owner-todo, command-exit and large-output hooks at its next pin, also when the pin is unchanged; an instance with no live Router/Worker team does not', async () => {
   await withUpgradeableInstance(async ({ root }) => {
     const settings = join(root, '.claude/settings.json'), hook = fileURLToPath(new URL('../scripts/hooks/owner-todo-answer.mjs', import.meta.url)), exitHook = fileURLToPath(new URL('../scripts/hooks/rw-command-exit.mjs', import.meta.url)), printHook = fileURLToPath(new URL('../scripts/hooks/pm-large-output.mjs', import.meta.url))
     let r = await pin(root); assert.equal(r.code, 0, r.out); assert.match(r.out, /SKIP - team hooks: the team is not a live Router\/Worker team/)
@@ -170,7 +172,7 @@ test('pin-kit refuses a root that is not a two-root instance, an unversioned kit
   const dir = await mkdtemp(join(tmpdir(), 'ai-team-pin-'))
   try {
     let r = await pin(dir); assert.equal(r.code, 1, r.out); assert.match(r.out, /RESULT: PIN-FAILED/)
-    await write(join(dir, 'kit'), KIT); await exec('bash', [BOOTSTRAP, '--mode', 'specialist', '--allow-deprecated-specialist', dir])
+    await write(join(dir, 'kit'), KIT); await exec('bash', [BOOTSTRAP, '--mode', 'router-worker', dir])
     r = await pin(dir); assert.equal(r.code, 1, r.out); assert.match(r.out, /not a Git checkout/)
   } finally { await rm(dir, { recursive: true, force: true }) }
   await withUpgradeableInstance(async ({ upstream, root, kit }) => {
@@ -300,7 +302,7 @@ test('the agent-file seed maps to instance role files the kit does not ship', as
     await release(upstream, { [seed]: '# {{ROLE}}\n\n## Base Agent\n\nv2\n' }, 'v2'); await git(kit, 'pull', '-q', '--ff-only')
     const { code, out } = await pin(root)
     assert.equal(code, 0, out)
-    assert.deepEqual(itemsFor(await reviewOf(root), seed), ['agents/frontend.md'], 'not pm.md, not the kit-shipped backend.md, not a non-role or nested file')
+    assert.deepEqual(itemsFor(await reviewOf(root), seed), ['agents/frontend.md'], 'not pm.md, not the kit-shipped auditor.md, not a non-role or nested file')
     assert.match(out, /^REVIEW - agents\/frontend\.md: kit\/agents\/agent-file\.template\.md changed/m)
   })
 })
@@ -349,14 +351,14 @@ test('a pin updates every unedited copy of a changed seed and lists the edited o
     await rm(join(root, 'memory/pm.md'))
     await release(upstream, {
       'agents/_seeds/INLINE_BASE_AGENT_MODE.template.md': '# Inline mode v2\n', [PROTOCOL]: '# Review protocol v2\n', 'agents/lifecycle.template.md': '# Lifecycle v2\n',
-      'agents/backend.md': '# Backend v2\n\n## Base Agent\n\nsynthetic\n', 'profiles/review.template.json': '{"v":2}\n', 'memory/pm.template.md': '# PM Memory v2\n',
+      'agents/auditor.md': '# Auditor v2\n\n## Base Agent\n\nsynthetic\n', 'profiles/review.template.json': '{"v":2}\n', 'memory/pm.template.md': '# PM Memory v2\n',
     }, 'v2')
     await git(kit, 'pull', '-q', '--ff-only')
     const { code, out } = await pin(root)
     assert.equal(code, 0, out)
-    assert.deepEqual([...out.matchAll(/^UPDATED - (.+?): /gm)].map(m => m[1]).sort(), [inline, 'agents/backend.md', 'profiles/review.json'])
-    assert.deepEqual([await read(root, inline), await read(root, 'agents/backend.md'), await read(root, 'profiles/review.json')],
-      ['# Inline mode v2\n', '# Backend v2\n\n## Base Agent\n\nsynthetic\n', '{"v":2}\n'])
+    assert.deepEqual([...out.matchAll(/^UPDATED - (.+?): /gm)].map(m => m[1]).sort(), [inline, 'agents/auditor.md', 'profiles/review.json'])
+    assert.deepEqual([await read(root, inline), await read(root, 'agents/auditor.md'), await read(root, 'profiles/review.json')],
+      ['# Inline mode v2\n', '# Auditor v2\n\n## Base Agent\n\nsynthetic\n', '{"v":2}\n'])
     assert.equal(await read(root, PROTOCOL_COPY), edited)
     assert.deepEqual([...(await reviewOf(root)).matchAll(/^- \[ \] (.+?) <- /gm)].map(m => m[1]).sort(), ['agents/lifecycle.md', PROTOCOL_COPY])
     assert.match(summaryOf(out), /3 updated, 2 to review/)
@@ -553,11 +555,11 @@ test('a temporary file left by an earlier run with the same process id is not wr
 
 test('a renamed seed lists the team\'s copy of the old path, as a deleted seed does', async () => {
   await withUpgradeableInstance(async ({ upstream, root, kit }) => {
-    await rename(join(upstream, 'agents/backend.md'), join(upstream, 'agents/server.md'))
+    await rename(join(upstream, 'agents/auditor.md'), join(upstream, 'agents/server.md'))
     await release(upstream, {}, 'v2'); await git(kit, 'pull', '-q', '--ff-only')
     const { code, out } = await pin(root)
-    assert.equal(code, 0, out); assert.deepEqual(reviewLines(out), ['agents/backend.md'])
-    assert.equal(await read(root, 'agents/backend.md'), KIT['agents/backend.md'])
+    assert.equal(code, 0, out); assert.deepEqual(reviewLines(out), ['agents/auditor.md'])
+    assert.equal(await read(root, 'agents/auditor.md'), KIT['agents/auditor.md'])
   })
 })
 
@@ -625,7 +627,7 @@ test('the locks the kit makes in the instance root are kept out of Git: at boots
     assert.equal(await readFile(join(root, '.gitignore'), 'utf8'), text)
     const again = await pin(root); assert.doesNotMatch(again.out, /gitignore/); assert.equal(await readFile(join(root, '.gitignore'), 'utf8'), text)
     const fresh = join(root, '../fresh'); await mkdir(fresh); await git(fresh, 'init', '-q'); await exec('git', ['clone', '-q', kit, join(fresh, 'kit')])
-    await exec('bash', [BOOTSTRAP, '--mode', 'specialist', '--allow-deprecated-specialist', '--project-name', 'Demo', '--roles', 'backend', fresh])
+    await exec('bash', [BOOTSTRAP, '--mode', 'router-worker', '--project-name', 'Demo', fresh])
     assert.deepEqual(await unignored(fresh), [])
   })
 })

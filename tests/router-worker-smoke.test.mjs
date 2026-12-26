@@ -99,8 +99,8 @@ function normalized(f, { record: { verifiedAt, ...record }, evidence }) {
   return [[realpathSync(f.base), '<base>'], [f.base, '<base>'], [evidence.engineDigest, '<engine>']].reduce((out, [from, to]) => out.replaceAll(from, to), text)
     .replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z/g, '<time>').replace(/\d{4}-\d{2}-\d{2}/g, '<date>').replace(/\b[0-9a-f]{40}\b/g, '<sha>').replace(/(on kit |commit\(s\), )[0-9a-f]{7,8}\b/g, '$1<sha>').replace(/"wallClockSeconds":\d+/g, '"wallClockSeconds":"<n>"');
 }
-// The normalized record and evidence of the whole smoke below, as the kit made them before external reviews were verified (captured twice).
-const WHOLE_SMOKE = 'sha256:92c47754f92032c2be6911ce59f41dfe24d39125057d7268428838a93c5f1941';
+// The normalized record and evidence of the whole smoke below, as the kit made them before external reviews were verified, on a team made by the first install (captured twice).
+const WHOLE_SMOKE = 'sha256:ba903f675e1a2dd81296e76356def0ac0b3fc3eb6200a25e009c97e5b4e34528';
 
 test('plan writes one ticket whose new note the code reviewer must review and the others review electively, with the confirmed command', t => {
   const f = live(t), first = planSmoke({ testOnlyPlatform: 'linux', instance: f.root, sensitive: ['src/auth/**'], now: new Date('2026-12-02T10:00:00Z') });

@@ -62,10 +62,12 @@ function instance(t) {
     .filter(path => path && (path === 'docs/design/router-worker/batch.md' || !/^(tests|docs\/design|\.github)\//.test(path)))) {
     mkdirSync(dirname(join(kit, path)), { recursive: true }); cpSync(join(ROOT, path), join(kit, path))
   }
-  const boot = spawnSync('bash', [join(kit, 'scripts/bootstrap-team.sh'), '--mode', 'specialist', '--allow-deprecated-specialist', '--project-name', 'Meter Fixture', root], { encoding: 'utf8' })
+  const boot = spawnSync('bash', [join(kit, 'scripts/bootstrap-team.sh'), '--mode', 'router-worker', '--project-name', 'Meter Fixture', root], { encoding: 'utf8' })
   assert.equal(boot.status, 0, boot.stdout + boot.stderr)
+  // The install writes the roster and the wrappers; one of each stands in for them.
+  writeFileSync(join(root, 'agents/roster.md'), '# Roster\n')
   mkdirSync(join(root, '.claude/agents'), { recursive: true })
-  writeFileSync(join(root, '.claude/agents/meter-fixture-backend.md'), '---\nname: "meter-fixture-backend"\n---\n\nRead agents/backend.md, profiles/project.md and profiles/stack.md.\n')
+  writeFileSync(join(root, '.claude/agents/meter-fixture-architect.md'), '---\nname: "meter-fixture-architect"\n---\n\nRead agents/architect.md, profiles/project.md and profiles/stack.md.\n')
   return { root, kit, measure: (...args) => spawnSync('bash', [join(kit, 'scripts/measure-context.sh'), ...args, root], { encoding: 'utf8' }) }
 }
 
@@ -73,11 +75,11 @@ test('two-root: required reads that live in kit/ are counted, and both primers a
   const f = instance(t), run = f.measure('--budget-pm', '60000', '--budget-worker', '60000')
   assert.equal(run.status, 0, run.stdout)
   assert.doesNotMatch(run.stdout, /\(missing\)/)
-  for (const path of ['kit/agents/pm.md', 'kit/agents/_shared/meta-rules.md', 'kit/docs/workflow-catalog.md', 'kit/CLAUDE.md', 'kit/agents/backend.md', 'kit/docs/design/router-worker/batch.md'])
+  for (const path of ['kit/agents/pm.md', 'kit/agents/_shared/meta-rules.md', 'kit/docs/workflow-catalog.md', 'kit/CLAUDE.md', 'kit/agents/architect.md', 'kit/docs/design/router-worker/batch.md'])
     assert.match(run.stdout, new RegExp(`~ *\\d+ tok  ${path.replace(/[.]/g, '\\.')}\\n`), `${path} is counted`)
-  for (const path of ['CLAUDE.md', 'charter.md', 'profiles/project.md', 'agents/lessons.md', '.claude/agents/meter-fixture-backend.md'])
+  for (const path of ['CLAUDE.md', 'charter.md', 'profiles/project.md', 'agents/lessons.md', '.claude/agents/meter-fixture-architect.md'])
     assert.match(run.stdout, new RegExp(`tok  ${path.replace(/[.]/g, '\\.')}\\n`), `${path} is read from the instance`)
-  assert.match(run.stdout, /Worker read set \(\.claude\/agents\/meter-fixture-backend\.md\)/)
+  assert.match(run.stdout, /Worker read set \(\.claude\/agents\/meter-fixture-architect\.md\)/)
   assert.match(run.stdout, /RESULT: CONTEXT-BUDGETS-OK/)
 })
 
@@ -122,11 +124,11 @@ test('two-root: the PM set counts the roster and the decision index it is told t
 const set = (stdout, label) => stdout.split('\n== ').find(block => block.startsWith(label)) ?? ''
 test('two-root: a worker set counts the files its wrapper names, and no others', t => {
   const f = instance(t)
-  writeFileSync(join(f.root, '.claude/agents/meter-fixture-backend.md'), '---\nname: "meter-fixture-backend"\n---\n\nRead agents/worker-exec.md, agents/router-worker-contract.md, charter.md, profiles/stack.md, kit/agents/_shared/meta-rules.md and the relevant agents/lessons.md index lines.\n\nRead agents/_shared/browser-access.md for real UI verification.\n\n- Also read agents/_shared/also.md first.\n\nModel and effort are copied from agents/roster.md.\n')
+  writeFileSync(join(f.root, '.claude/agents/meter-fixture-architect.md'), '---\nname: "meter-fixture-architect"\n---\n\nRead agents/worker-exec.md, agents/router-worker-contract.md, charter.md, profiles/stack.md, kit/agents/_shared/meta-rules.md and the relevant agents/lessons.md index lines.\n\nRead agents/_shared/browser-access.md for real UI verification.\n\n- Also read agents/_shared/also.md first.\n\nModel and effort are copied from agents/roster.md.\n')
   for (const name of ['agents/_shared/browser-access.md', 'agents/_shared/also.md', 'agents/worker-exec.md', 'agents/router-worker-contract.md']) writeFileSync(join(f.root, name), `${name}\n`)
-  const run = f.measure('--budget-pm', '60000', '--budget-worker', '60000'), worker = set(run.stdout, 'Worker read set (.claude/agents/meter-fixture-backend.md)')
+  const run = f.measure('--budget-pm', '60000', '--budget-worker', '60000'), worker = set(run.stdout, 'Worker read set (.claude/agents/meter-fixture-architect.md)')
   assert.equal(run.status, 0, run.stdout)
-  for (const path of ['.claude/agents/meter-fixture-backend.md', 'agents/worker-exec.md', 'agents/router-worker-contract.md', 'charter.md', 'profiles/stack.md', 'kit/agents/_shared/meta-rules.md', 'agents/lessons.md', 'agents/_shared/browser-access.md', 'agents/_shared/also.md'])
+  for (const path of ['.claude/agents/meter-fixture-architect.md', 'agents/worker-exec.md', 'agents/router-worker-contract.md', 'charter.md', 'profiles/stack.md', 'kit/agents/_shared/meta-rules.md', 'agents/lessons.md', 'agents/_shared/browser-access.md', 'agents/_shared/also.md'])
     assert.match(worker, new RegExp(`tok  ${path.replace(/[.]/g, '\\.')}\\n`), `${path} is counted`)
   assert.doesNotMatch(worker, /templates\.md|roster|profiles\/project\.md|verify-discipline/, 'a file the wrapper only mentions is not read')
 })
@@ -151,7 +153,7 @@ test('two-root: a live Router/Worker team also measures each batch duty\'s froze
 // An instance records its own budgets in profiles/context-budget.json; a flag still wins over the file.
 const budgets = stdout => Object.fromEntries([...stdout.matchAll(/== (.+?) ==[\s\S]*?TOTAL ~\d+ tokens \(budget (\d+)\)/g)].map(m => [m[1], Number(m[2])]))
 test('two-root: profiles/context-budget.json replaces the kit default of each set it names, and a flag overrides the file', t => {
-  const f = instance(t), file = join(f.root, 'profiles/context-budget.json'), worker = 'Worker read set (.claude/agents/meter-fixture-backend.md)'
+  const f = instance(t), file = join(f.root, 'profiles/context-budget.json'), worker = 'Worker read set (.claude/agents/meter-fixture-architect.md)'
   const plain = f.measure()
   assert.deepEqual(budgets(plain.stdout), { 'PM wake set': 25000, [worker]: 10000, 'Router/Worker runbook': 6000 })
   assert.doesNotMatch(plain.stdout, /Budgets from/)

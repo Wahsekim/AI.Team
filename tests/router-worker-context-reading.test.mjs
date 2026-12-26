@@ -14,19 +14,19 @@ import { live, ticket, batchOf } from './fixtures/router-worker/review.mjs';
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const temporary = t => { const dir = realpathSync(mkdtempSync(join(tmpdir(), 'context-reading-'))); t.after(() => rmSync(dir, { recursive: true, force: true })); return dir; };
 
-// A two-root team bootstrapped from a copy of this kit, with one wrapper, as tests/measure-context.test.mjs builds one.
+// A two-root team bootstrapped from a copy of this kit, with a stand-in roster, role files and one wrapper, as tests/measure-context.test.mjs builds one.
 function team(t) {
   const root = temporary(t), kit = join(root, 'kit');
   for (const path of execFileSync('git', ['-C', ROOT, 'ls-files', '-co', '--exclude-standard'], { encoding: 'utf8' }).split('\n')
     .filter(path => path && (path === 'docs/design/router-worker/batch.md' || !/^(tests|docs\/design|\.github)\//.test(path)))) {
     mkdirSync(dirname(join(kit, path)), { recursive: true }); cpSync(join(ROOT, path), join(kit, path));
   }
-  const boot = spawnSync('bash', [join(kit, 'scripts/bootstrap-team.sh'), '--mode', 'specialist', '--allow-deprecated-specialist', '--project-name', 'Meter Fixture', root], { encoding: 'utf8' });
+  const boot = spawnSync('bash', [join(kit, 'scripts/bootstrap-team.sh'), '--mode', 'router-worker', '--project-name', 'Meter Fixture', root], { encoding: 'utf8' });
   assert.equal(boot.status, 0, boot.stdout + boot.stderr);
   mkdirSync(join(root, '.claude/agents'), { recursive: true });
-  writeFileSync(join(root, '.claude/agents/meter-fixture-backend.md'), '---\nname: "meter-fixture-backend"\n---\n\nRead agents/backend.md and profiles/stack.md.\n');
+  writeFileSync(join(root, '.claude/agents/meter-fixture-worker-exec.md'), '---\nname: "meter-fixture-worker-exec"\n---\n\nRead agents/worker-exec.md and profiles/stack.md.\n');
   writeFileSync(join(root, 'profiles/team-mode.json'), JSON.stringify({ mode: 'router-worker', status: 'live' }));
-  for (const name of ['worker-exec', 'worker-check', 'worker-guard', 'router-worker-contract']) writeFileSync(join(root, `agents/${name}.md`), `# ${name}\n`);
+  for (const name of ['roster', 'worker-exec', 'worker-check', 'worker-guard', 'router-worker-contract']) writeFileSync(join(root, `agents/${name}.md`), `# ${name}\n`);
   return root;
 }
 // A stand-in for measure-context.sh that prints `text` and runs `then` after it.
@@ -37,7 +37,7 @@ const keysOf = reading => reading.sets.map(entry => entry.key).sort();
 test('the real script on a live team gives one set per key: pm, runbook, each duty and each wrapper, with tokens and budget', t => {
   const root = team(t), reading = contextReading(root);
   assert.equal(reading.problem, undefined, reading.problem);
-  assert.deepEqual(keysOf(reading), ['duty:check', 'duty:exec', 'duty:guard', 'pm', 'runbook', 'wrapper:.claude/agents/meter-fixture-backend.md']);
+  assert.deepEqual(keysOf(reading), ['duty:check', 'duty:exec', 'duty:guard', 'pm', 'runbook', 'wrapper:.claude/agents/meter-fixture-worker-exec.md']);
   for (const entry of reading.sets) assert.ok(Number.isSafeInteger(entry.tokens) && entry.tokens > 0 && Number.isSafeInteger(entry.budget), JSON.stringify(entry));
   assert.equal(reading.sets.find(entry => entry.key === 'duty:exec').budget, 5000);
 

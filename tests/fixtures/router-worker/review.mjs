@@ -1,7 +1,7 @@
 // A live Router/Worker team with a batch run by the real engine on mock agents, and reviewer transcripts as Claude Code
 // writes them, for the tests of the batch review (ADR 0011).
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync, appendFileSync, existsSync, mkdirSync, symlinkSync } from 'node:fs';
+import { readFileSync, writeFileSync, appendFileSync, existsSync, mkdirSync, rmSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { commitBatch } from '../../../src/router-worker/batch-commit.mjs';
@@ -23,8 +23,8 @@ const failedCheck = { pass: false, staticPass: false, e2ePass: false, summary: '
 export const checker = (...failing) => { let n = 0; const pass = agentsOf(COMMANDS).verifier; return { verifier: () => failing.includes(++n) ? failedCheck : pass() }; };
 
 // `commands`: the verification commands the batch freezes and the owner confirms, or a function of the fixture's base folder.
-export function live(t, { commands = COMMANDS, blank = false } = {}) {
-  const f = fixture(t, { blank, switched: commands }), confirmed = typeof commands === 'function' ? commands(f.base) : commands;
+export function live(t, { commands = COMMANDS, blank = false, specialist = false } = {}) {
+  const f = fixture(t, { blank, specialist, switched: commands }), confirmed = typeof commands === 'function' ? commands(f.base) : commands;
   writeFileSync(join(f.root, 'profiles/review.json'), JSON.stringify({ schemaVersion: 1, triggers: [], rules: [], adrs: [] }));
   const common = { teamRoot: f.kit, instanceRoot: f.root }, projectsRoot = join(f.base, 'projects');
   return { ...f, common, projectsRoot, commands: confirmed,
@@ -150,5 +150,7 @@ export const nothingButCode = after => assert.deepEqual([after.status, after.fin
 export function withoutCode(f) {
   const file = join(f.kit, 'config/router-worker/review.json'), list = JSON.parse(readFileSync(file, 'utf8')), kept = item => !(item.reviewers ?? [item.reviewer]).includes('code');
   writeFileSync(file, JSON.stringify({ ...list, reviewers: list.reviewers.filter(name => name !== 'code'), triggers: list.triggers.filter(kept), rules: list.rules.filter(kept) }, null, 2) + '\n');
+  // Bootstrap's setting names the code reviewer, which such a kit refuses; without the file the defaults hold.
+  rmSync(join(f.root, 'profiles/external-reviewer.json'), { force: true });
   return { ...f, before: async (batch, extra = {}) => (await import(pathToFileURL(join(f.kit, 'src/router-worker/batch.mjs')).href)).beforeBatch({ ...f.common, batch, runner: passing, testOnlyPlatform: 'linux', ...extra }) };
 }

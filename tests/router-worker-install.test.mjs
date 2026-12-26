@@ -11,7 +11,7 @@ import { digest } from '../src/loop/contracts.mjs';
 import { fixture, CLI } from './fixtures/router-worker/standing-team.mjs';
 
 const refusal = result => result.errors?.[0];
-const fresh = t => fixture(t, { roles: null, blank: true, mode: 'router-worker' });
+const fresh = t => fixture(t, { blank: true });
 const propose = (f, extra = {}) => proposeSwitch({ to: 'router-worker', request: { spec: f.spec }, ...f.common, firstInstall: true, ...extra });
 const install = (f, extra = {}) => switchMode({ to: 'router-worker', request: { spec: f.spec }, ...f.common, firstInstall: true, atTerminal: true, confirm: propose(f).digest, ...extra });
 const bootstrap = (f, ...flags) => spawnSync('bash', [join(f.kit, 'scripts/bootstrap-team.sh'), ...flags, f.root], { encoding: 'utf8' });
@@ -70,7 +70,7 @@ test('install proposes the Router/Worker team from no team: nothing is packed, a
   const switched = proposeSwitch({ to: 'router-worker', request: { spec: f.spec }, ...f.common });
   assert.match(refusal(switched).reason, /no team yet; the owner installs a Router\/Worker team with: team-mode\.mjs install REQUEST\.json/, 'a switch needs a team to switch');
   assert.match(refusal(propose(f, { to: 'specialist' })).reason, /Only a Router\/Worker team is installed/);
-  const staffed = fixture(t);
+  const staffed = fixture(t, { specialist: true });
   assert.match(refusal(propose(staffed)).reason, /already has a team \(agents\/roster\.md, .*agents\/backend\.md\); change its mode with: team-mode\.mjs switch rw/, 'install never packs a specialist team');
 });
 
@@ -160,7 +160,7 @@ test('bootstrap --mode router-worker is refused on a single-root layout before a
 });
 
 test('install is refused on an instance with a delivery role file or an earlier MODE SWITCH line, even with no roster or wrapper', t => {
-  const staffed = fixture(t);
+  const staffed = fixture(t, { specialist: true });
   rmSync(join(staffed.root, 'agents/roster.md')); rmSync(join(staffed.root, '.claude/agents'), { recursive: true });
   const before = staffed.tree(), refused = refusal(propose(staffed));
   assert.match(refused.reason, /already has a team \(agents\/backend\.md\); change its mode with: team-mode\.mjs switch rw/);
