@@ -319,10 +319,10 @@ test('plan-check warns, and passes the draft, when the files a routed reviewer g
 
 test('the payload warning of a code review looks at its largest ticket, since its review can be split, and that of Security at all its tickets', async t => {
   const f = live(t);
-  holding(f, 60000, SUITES); holding(f, 2000, SMALL);
+  holding(f, 90000, SUITES); holding(f, 2000, SMALL);
   const warned = await payloadWarnings(f, batchOf(ticket('T-01', [...SUITES, 'lib/new.js'], SECURE), ticket('T-02', SMALL, SECURE)));
   assert.equal(warned.length, 1);
-  assert.match(warned[0], /^security \(external reviewer codex\): the 25 existing file\(s\) of its tickets hold 340000 bytes .*maxPromptBytes of 400000.*split the batch/);
+  assert.match(warned[0], /^security \(external reviewer codex\): the 25 existing file\(s\) of its tickets hold 490000 bytes .*maxPromptBytes of 600000.*split the batch/);
 });
 
 test('the payload warning of a code review counts the ADRs and rules every call carries with its largest ticket', async t => {
@@ -383,9 +383,9 @@ test('plan-check flags the files of the payload by all the paths of a ticket, al
 
 test('plan-check prints a file name in the payload warning without its control characters', async t => {
   const f = live(t), odd = 'spec/suite\u202e0.js', paths = [odd, ...SUITES.slice(1)];
-  holding(f, 70000, paths);
+  holding(f, 100000, paths);
   const [warned] = await payloadWarnings(f, batchOf(ticket('T-01', paths)));
-  assert.match(warned, /spec\/suite\?0\.js \(70000\)/);
+  assert.match(warned, /spec\/suite\?0\.js \(100000\)/);
   assert.ok(!warned.includes('\u202e'));
 });
 
