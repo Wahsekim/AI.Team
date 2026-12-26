@@ -127,9 +127,10 @@ review_item() {
 "
 }
 UPDATES=""
-same_as_seed() { git -C "$KIT" cat-file blob "$1:$3" 2>/dev/null | cmp -s - "$ROOT/$2"; }
+# Only a regular file is read: a named pipe would block the pin.
+same_as_seed() { [ -f "$ROOT/$2" ] && git -C "$KIT" cat-file blob "$1:$3" 2>/dev/null | cmp -s - "$ROOT/$2"; }
 copied_item() {
-  local filled=0 aside left=""
+  local filled=0 aside left="" folder
   # A run that was stopped can leave the team's content set aside and nothing at the path.
   for aside in "$ROOT/$1".pin-old.*; do
     present "$aside" || continue
@@ -137,6 +138,9 @@ copied_item() {
     echo "NOTE - $1: a run that was stopped left the team's content in $left; compare the two, keep what is right in $1 and remove $left"
   done
   if [ -n "$left" ]; then review_item "$1" "$2" "$left"; return 0; fi
+  # A folder that cannot be read hides the copy, and a hidden copy would pass for a file the team does not have.
+  folder=$(dirname "$ROOT/$1")
+  if [ -d "$folder" ] && ! { [ -r "$folder" ] && [ -x "$folder" ]; }; then failpin "${folder#"$ROOT"/} cannot be read, so the team's copy $1 cannot be compared; make it readable and run the pin again. kit.lock is unchanged"; fi
   present "$ROOT/$1" || return 0
   # Install fills these two placeholders, so the seed alone is not what it would write. Only status 1 says there is none.
   git -C "$KIT" grep -qE '\{\{(PROJECT_NAME|PRODUCT_REPO_PATH)' "$NEW" -- "$2" || filled=$?
@@ -210,7 +214,8 @@ fi
 
 PIN_LOCK="$ROOT/.pin-lock"
 mkdir "$PIN_LOCK" 2>/dev/null || failpin "lock: $PIN_LOCK exists — another pin-kit run is active (remove the directory if that run died)"
-trap 'rmdir "$PIN_LOCK" 2>/dev/null' EXIT
+TMP=""
+trap '[ -z "$TMP" ] || rm -f "$TMP" 2>/dev/null; rmdir "$PIN_LOCK" 2>/dev/null' EXIT
 
 if [ -n "$ITEMS" ]; then
   if [ ! -e "$REVIEW_FILE" ]; then
@@ -234,35 +239,43 @@ if ! { cp "$KIT/$ENGINE" "$TMP" && mv "$TMP" "$ROOT/$ENGINE"; }; then rm -f "$TM
 scope_reads
 UPDATED=0
 stop_update() {
-  rm -f "$TMP"
   failpin "update: $file $1; $UPDATED file(s) already updated to the new kit, kit.lock is unchanged. Run the pin again: $2"
 }
-# Never over something that exists. A link cannot be hard-linked on every system, and a directory on none.
-put_back() {
-  ! present "$2" || return 1
-  if [ -L "$1" ]; then ln -s "$(readlink "$1")" "$2" && [ -L "$2" ] && rm -f "$1"
-  elif [ -d "$1" ]; then mv "$1" "$2"
-  else link "$1" "$2" && rm -f "$1"; fi
+# One system call on the destination, which refuses what is there. link, ln and mv look first and can then write into a directory that has just appeared.
+# rename replaces an empty directory, which loses nothing.
+place() {
+  node -e '
+    const fs = require("node:fs"), [from, to] = process.argv.slice(1)
+    try {
+      const kind = fs.lstatSync(from)
+      if (kind.isSymbolicLink()) fs.symlinkSync(fs.readlinkSync(from, "buffer"), to)
+      else if (kind.isDirectory()) fs.renameSync(from, to)
+      else fs.linkSync(from, to)
+    } catch (error) { console.error(error.message); process.exit(1) }' "$1" "$2"
 }
 while IFS='	' read -r file seed; do
   [ -n "$file" ] || continue
-  TMP="$ROOT/$file.pin-tmp.$$"
   ASIDE="$file.pin-old.$$"
   # cp -p carries the file's mode over to the new content.
-  if ! { cp -p "$ROOT/$file" "$TMP" && git -C "$KIT" cat-file blob "$NEW:$seed" > "$TMP" && mv "$ROOT/$file" "$ROOT/$ASIDE"; }; then
+  if ! { TMP=$(mktemp "$ROOT/$file.pin-tmp.XXXXXX") && [ -f "$ROOT/$file" ] && cp -p "$ROOT/$file" "$TMP" \
+         && git -C "$KIT" cat-file blob "$NEW:$seed" > "$TMP" && mv "$ROOT/$file" "$ROOT/$ASIDE"; }; then
     stop_update "could not be written and is as the team left it" "it goes on from here"
   fi
-  # Compared under a name nobody writes to. link refuses an existing path, where mv would replace a file and ln would write into a directory.
-  WHY="was edited during this run"
-  if [ ! -L "$ROOT/$ASIDE" ] && [ -f "$ROOT/$ASIDE" ] && same_as_seed "$OLD" "$ASIDE" "$seed"; then
-    if link "$TMP" "$ROOT/$file"; then
-      rm -f "$TMP" "$ROOT/$ASIDE"
-    else
-      present "$ROOT/$file" || WHY="could not be written"
-    fi
+  # Compared under a name nobody writes to.
+  WHY="was edited during this run"; INSTALLED=0
+  if [ ! -L "$ROOT/$ASIDE" ] && same_as_seed "$OLD" "$ASIDE" "$seed"; then
+    if place "$TMP" "$ROOT/$file"; then INSTALLED=1
+    else present "$ROOT/$file" || WHY="could not be written"; fi
   fi
-  if present "$ROOT/$ASIDE"; then
-    if put_back "$ROOT/$ASIDE" "$ROOT/$file"; then stop_update "$WHY; the team's content is in $file" "a file that was edited is listed as REVIEW"; fi
+  if [ "$INSTALLED" = 1 ]; then
+    same_as_seed "$NEW" "$file" "$seed" \
+      || stop_update "does not hold the new version that was just put there; the team's earlier content is in $ASIDE" "it lists the file as REVIEW"
+    rm -f "$TMP" "$ROOT/$ASIDE" || stop_update "holds the new version; the team's earlier content is in $ASIDE and could not be removed" "it lists the file as REVIEW"
+  elif ! present "$ROOT/$ASIDE"; then
+    stop_update "could not be updated; the team's content was set aside in $ASIDE, which can no longer be reached" "once its directory can be read, it lists the file as REVIEW"
+  elif place "$ROOT/$ASIDE" "$ROOT/$file" && rm -f "$ROOT/$ASIDE"; then
+    stop_update "$WHY; the team's content is in $file" "a file that was edited is listed as REVIEW"
+  else
     stop_update "$WHY; the team's earlier content is in $ASIDE" "it lists the file as REVIEW"
   fi
   UPDATED=$((UPDATED + 1))

@@ -1,7 +1,7 @@
 // ADR 0009: a kit upgrade is a fast-forward of kit/ plus a recorded pin change.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { promisify } from 'node:util'
 import { mkdtemp, mkdir, writeFile, readFile, appendFile, readdir, readlink, rename, rm, stat, symlink, unlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -59,7 +59,15 @@ async function release(upstream, files, message) {
 }
 
 const pin = (root, ...flags) => pinIn(process.env, root, ...flags)
-const pinIn = (env, root, ...flags) => exec('bash', [PIN, ...flags, root], { env }).then(r => ({ code: 0, out: r.stdout }), e => ({ code: e.code, out: (e.stdout || '') + (e.stderr || '') }))
+// Its own process group: a child that blocks would outlive a killed bash and hold the output open.
+const pinIn = (env, root, ...flags) => new Promise((resolve, reject) => {
+  const child = spawn('bash', [PIN, ...flags, root], { env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] })
+  const limit = setTimeout(() => process.kill(-child.pid, 'SIGKILL'), 60_000)
+  let stdout = '', stderr = ''
+  child.stdout.on('data', text => { stdout += text }); child.stderr.on('data', text => { stderr += text })
+  child.on('error', reject)
+  child.on('close', code => { clearTimeout(limit); resolve({ code, out: code === 0 ? stdout : stdout + stderr }) })
+})
 
 test('a kit upgrade fast-forwards with project state present and never touches files the team edited', async () => {
   await withUpgradeableInstance(async ({ upstream, root, kit }) => {
@@ -412,7 +420,7 @@ async function editedDuringPin(fn) {
     await write(root, { [PROTOCOL_COPY]: KIT[PROTOCOL] })
     await release(upstream, { 'agents/pm.local.template.md': '# PM rules v2\n', [PROTOCOL]: '# Review protocol v2\n' }, 'v2'); await git(kit, 'pull', '-q', '--ff-only')
     const oldLock = await lockOf(root), old = oldLock.match(/kit_commit=(.+)/)[1], next = await head(kit), file = join(root, PROTOCOL_COPY)
-    const during = (commit, action) => pinWithGit(root, `*"cat-file blob ${commit}:${PROTOCOL}"`, `if [ -d '${root}/.pin-lock' ]; then ${action}; fi`)
+    const during = (commit, action, seed = PROTOCOL) => pinWithGit(root, `*"cat-file blob ${commit}:${seed}"`, `if [ -d '${root}/.pin-lock' ]; then ${action}; fi`)
     const stopped = async ({ code, out }) => {
       assert.equal(code, 1, out)
       assert.match(out, /^FAIL - update: agents\/router-worker-review\.md was edited during this run.*1 file\(s\) already updated.*kit\.lock is unchanged/m)
@@ -476,6 +484,70 @@ test('a pin killed while a file is set aside does not lose it silently: the next
     assert.equal(await read(root, `agents/${aside}`), KIT[PROTOCOL])
     await rm(join(root, '.pin-lock'), { recursive: true })
     assert.ok((await listed()).includes(`agents/${aside}`))
+  })
+})
+
+test('a pin whose set-aside file can no longer be reached fails and names it, and never says the file is updated', async () => {
+  await editedDuringPin(async ({ root, file, during, old, listed }) => {
+    const oldLock = await lockOf(root), agents = join(root, 'agents')
+    const { code, out } = await during(old, `chmod 000 '${agents}'`)
+    await exec('chmod', ['755', agents])
+    assert.equal(code, 1, out); assert.match(out, /RESULT: PIN-FAILED/); assert.doesNotMatch(out, /^UPDATED - agents\/router-worker-review\.md/m)
+    assert.equal(await lockOf(root), oldLock)
+    await assert.rejects(readFile(file)); const [aside] = (await asideOf(root)).filter(name => name.includes('.pin-old.'))
+    assert.equal(await read(root, `agents/${aside}`), KIT[PROTOCOL])
+    assert.match(out, new RegExp(`^FAIL - update: agents/router-worker-review\\.md .*agents/${aside}`, 'm'))
+    assert.ok((await listed()).includes(`agents/${aside}`))
+  })
+})
+
+test('a file that no longer holds the new version right after the pin put it there stops the pin, and the earlier content is kept and named', async () => {
+  await editedDuringPin(async ({ root, file, during, next, listed }) => {
+    const oldLock = await lockOf(root)
+    const { code, out } = await during(next, `if ls '${file}'.pin-old.* >/dev/null 2>&1; then echo 'team rule' >> '${file}'; fi`)
+    assert.equal(code, 1, out); assert.doesNotMatch(out, /^UPDATED - agents\/router-worker-review\.md/m); assert.equal(await lockOf(root), oldLock)
+    assert.equal(await readFile(file, 'utf8'), '# Review protocol v2\nteam rule\n')
+    const [aside, ...more] = await asideOf(root)
+    assert.deepEqual(more, []); assert.equal(await read(root, `agents/${aside}`), KIT[PROTOCOL]); assert.ok(out.includes(`agents/${aside}`), out)
+    await listed()
+  })
+})
+
+test('a pin stops when the folder of a team copy cannot be read, and pins once it can', async () => {
+  await editedDuringPin(async ({ root, listed }) => {
+    const oldLock = await lockOf(root), agents = join(root, 'agents')
+    await exec('chmod', ['000', agents])
+    const { code, out } = await pin(root).finally(() => exec('chmod', ['755', agents]))
+    assert.equal(code, 1, out); assert.match(out, /RESULT: PIN-FAILED/); assert.doesNotMatch(out, /KIT-PINNED/)
+    assert.equal(await lockOf(root), oldLock)
+    const again = await pin(root)
+    assert.equal(again.code, 0, again.out); assert.match(again.out, /^UPDATED - agents\/router-worker-review\.md/m)
+  })
+})
+
+test('a named pipe at a copy\'s path is listed and never read', async () => {
+  await editedDuringPin(async ({ root, file, listed }) => {
+    await rm(file); await exec('mkfifo', [file])
+    await listed(); assert.ok((await stat(file)).isFIFO())
+  })
+})
+
+test('a named pipe put in the file\'s place before the pin writes it stops the pin and is never read', async () => {
+  await editedDuringPin(async ({ root, file, during, next, listed }) => {
+    const oldLock = await lockOf(root)
+    const { code, out } = await during(next, `rm '${file}'; mkfifo '${file}'`, 'agents/pm.local.template.md')
+    assert.equal(code, 1, out); assert.match(out, /^FAIL - update: agents\/router-worker-review\.md /m); assert.equal(await lockOf(root), oldLock)
+    assert.deepEqual(await asideOf(root), [])
+    await listed(); assert.ok((await stat(file)).isFIFO())
+  })
+})
+
+test('a temporary file left by an earlier run with the same process id is not written over', async () => {
+  await editedDuringPin(async ({ root, file, during, next }) => {
+    const { code, out } = await during(next, `echo 'earlier run' > '${file}'.pin-tmp.$PPID`, 'agents/pm.local.template.md')
+    assert.equal(code, 0, out); assert.equal(await readFile(file, 'utf8'), '# Review protocol v2\n')
+    const [left, ...more] = await asideOf(root)
+    assert.deepEqual(more, []); assert.equal(await read(root, `agents/${left}`), 'earlier run\n')
   })
 })
 

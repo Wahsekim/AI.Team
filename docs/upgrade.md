@@ -35,7 +35,7 @@ repository pinned by `kit.lock`. Run everything from the instance root.
    already equals the seed of the new pin is left alone and gets no line. Every
    other file gets a `REVIEW` line, including each `.claude/agents/` wrapper, each role file the kit does
    not ship, a file whose new seed has a placeholder that bootstrap fills in, a
-   link, a read-only file and a copy whose seed was deleted or renamed. The pin appends the `REVIEW` items to
+   link or anything else that is not a regular file, a read-only file and a copy whose seed was deleted or renamed. The pin appends the `REVIEW` items to
    `kit-upgrade-review.md` as open `- [ ]` entries. The line before the result
    counts the files updated and the entries still open, those of earlier pins
    included. `--dry-run` gives the same two numbers in advance.
@@ -67,7 +67,8 @@ repository pinned by `kit.lock`. Run everything from the instance root.
    The pin sets each file aside as `<file>.pin-old.<number>` before it compares
    it. When someone edited the file during the run, the pin puts it back and
    fails, and the next run lists it under `REVIEW`. When something new is at
-   the path, the set-aside copy stays and the `FAIL` line names it. The next run
+   the path, or the set-aside copy can no longer be reached, that copy stays and
+   the `FAIL` line names it. The next run
    also names a copy that a killed run left behind: compare the two, keep what
    is right and remove the copy. One case is not caught: a program that opened
    the file before the pin set it aside and writes to it after the comparison
