@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { mkdtemp, mkdir, writeFile, readFile, appendFile, rm } from 'node:fs/promises'
+import { mkdtemp, mkdir, writeFile, readFile, appendFile, rm, stat, symlink, unlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -30,6 +30,8 @@ const KIT = {
   'pm-decisions.template.md': '# PM Decisions\n',
   'agents/backend.md': '# Backend\n\n## Base Agent\n\nsynthetic\n',
   'agents/pm.md': '# PM v1\n',
+  'config/router-worker/review-protocol.md': '# Review protocol v1\n',
+  'agents/_seeds/INLINE_BASE_AGENT_MODE.template.md': '# Inline mode v1\n',
 }
 
 async function write(root, files) {
@@ -58,7 +60,7 @@ async function release(upstream, files, message) {
 
 const pin = (root, ...flags) => exec('bash', [PIN, ...flags, root]).then(r => ({ code: 0, out: r.stdout }), e => ({ code: e.code, out: (e.stdout || '') + (e.stderr || '') }))
 
-test('a kit upgrade fast-forwards with project state present and never touches instance files', async () => {
+test('a kit upgrade fast-forwards with project state present and never touches files the team edited', async () => {
   await withUpgradeableInstance(async ({ upstream, root, kit }) => {
     await appendFile(join(root, 'agents/lifecycle.md'), '\n## [001] Backend - project entry\n')
     await appendFile(join(root, 'pm-decisions.md'), '2026-11-12 T-1 -> Backend\n')
@@ -294,7 +296,7 @@ test('the agent-file seed maps to instance role files the kit does not ship', as
   })
 })
 
-test('a change of the kit\'s batch review protocol lists the team\'s own copy of it', async () => {
+test('a change of the kit\'s batch review protocol lists a copy the team edited', async () => {
   await withUpgradeableInstance(async ({ upstream, root, kit }) => {
     const seed = 'config/router-worker/review-protocol.md'
     await write(root, { 'agents/router-worker-review.md': '# Router/Worker batch review\n\nsynthetic\n' })
@@ -303,6 +305,94 @@ test('a change of the kit\'s batch review protocol lists the team\'s own copy of
     assert.equal(code, 0, out)
     assert.match(out, /^REVIEW - agents\/router-worker-review\.md: kit\/config\/router-worker\/review-protocol\.md changed/m)
     assert.deepEqual(itemsFor(await reviewOf(root), seed), ['agents/router-worker-review.md'])
+  })
+})
+
+const read = (root, path) => readFile(join(root, path), 'utf8')
+const PROTOCOL = 'config/router-worker/review-protocol.md', PROTOCOL_COPY = 'agents/router-worker-review.md'
+const summaryOf = out => out.split('\n').find(line => line.startsWith('NOTE - team files'))
+
+test('a pin updates the batch review protocol copy the team never edited, and leaves nothing to review', async () => {
+  await withUpgradeableInstance(async ({ upstream, root, kit }) => {
+    await write(root, { [PROTOCOL_COPY]: KIT[PROTOCOL] }); await exec('chmod', ['640', join(root, PROTOCOL_COPY)])
+    await release(upstream, { [PROTOCOL]: '# Review protocol v2\n' }, 'v2'); await git(kit, 'pull', '-q', '--ff-only')
+    const planned = await pin(root, '--dry-run')
+    assert.equal(planned.code, 0, planned.out)
+    assert.match(planned.out, /^WOULD UPDATE - agents\/router-worker-review\.md: /m); assert.doesNotMatch(planned.out, /^(UPDATED|REVIEW) - /m)
+    assert.match(summaryOf(planned.out), /1 would be updated, 0 to review/)
+    assert.equal(await read(root, PROTOCOL_COPY), KIT[PROTOCOL], 'a dry run writes nothing')
+    const { code, out } = await pin(root)
+    assert.equal(code, 0, out)
+    assert.equal(await read(root, PROTOCOL_COPY), '# Review protocol v2\n')
+    assert.equal((await stat(join(root, PROTOCOL_COPY))).mode & 0o777, 0o640, 'the file keeps its mode')
+    assert.match(out, /^UPDATED - agents\/router-worker-review\.md: /m); assert.doesNotMatch(out, /^REVIEW - /m)
+    assert.match(summaryOf(out), /1 updated, 0 to review/)
+    await assert.rejects(reviewOf(root), 'nothing is left for a person to port')
+    const again = await pin(root); assert.match(again.out, /RESULT: KIT-PIN-UNCHANGED/); assert.doesNotMatch(again.out, /UPDATED|REVIEW/)
+  })
+})
+
+test('a pin updates every unedited copy of a changed seed and lists the edited ones, a missing last newline included', async () => {
+  await withUpgradeableInstance(async ({ upstream, root, kit }) => {
+    const inline = '.claude/agents/INLINE_BASE_AGENT_MODE.md', edited = KIT[PROTOCOL].trimEnd()
+    await write(root, { [inline]: KIT['agents/_seeds/INLINE_BASE_AGENT_MODE.template.md'], [PROTOCOL_COPY]: edited })
+    await appendFile(join(root, 'agents/lifecycle.md'), '\n## [001] Backend - project entry\n')
+    await rm(join(root, 'memory/pm.md'))
+    await release(upstream, {
+      'agents/_seeds/INLINE_BASE_AGENT_MODE.template.md': '# Inline mode v2\n', [PROTOCOL]: '# Review protocol v2\n', 'agents/lifecycle.template.md': '# Lifecycle v2\n',
+      'agents/backend.md': '# Backend v2\n\n## Base Agent\n\nsynthetic\n', 'profiles/review.template.json': '{"v":2}\n', 'memory/pm.template.md': '# PM Memory v2\n',
+    }, 'v2')
+    await git(kit, 'pull', '-q', '--ff-only')
+    const { code, out } = await pin(root)
+    assert.equal(code, 0, out)
+    assert.deepEqual([...out.matchAll(/^UPDATED - (.+?): /gm)].map(m => m[1]).sort(), [inline, 'agents/backend.md', 'profiles/review.json'])
+    assert.deepEqual([await read(root, inline), await read(root, 'agents/backend.md'), await read(root, 'profiles/review.json')],
+      ['# Inline mode v2\n', '# Backend v2\n\n## Base Agent\n\nsynthetic\n', '{"v":2}\n'])
+    assert.equal(await read(root, PROTOCOL_COPY), edited)
+    assert.deepEqual([...(await reviewOf(root)).matchAll(/^- \[ \] (.+?) <- /gm)].map(m => m[1]).sort(), ['agents/lifecycle.md', PROTOCOL_COPY])
+    assert.match(summaryOf(out), /3 updated, 2 to review/)
+    await assert.rejects(read(root, 'memory/pm.md'), 'a file the team does not have is not created')
+  })
+})
+
+test('a file whose new seed the install would fill in, a copy whose seed is gone, and a link stay as the team has them', async () => {
+  await withUpgradeableInstance(async ({ upstream, root, kit }) => {
+    const verify = 'agents/_shared/verify-discipline.md', kept = join(root, 'shared-protocol.md')
+    await writeFile(kept, KIT[PROTOCOL]); await symlink(kept, join(root, PROTOCOL_COPY))
+    await unlink(join(upstream, 'agents/pm.local.template.md'))
+    await release(upstream, { 'agents/_shared/verify-discipline.template.md': '# Verify {{PROJECT_NAME}}\n', [PROTOCOL]: '# Review protocol v2\n' }, 'v2')
+    await git(kit, 'pull', '-q', '--ff-only')
+    const { code, out } = await pin(root)
+    assert.equal(code, 0, out); assert.doesNotMatch(out, /^UPDATED - /m)
+    assert.deepEqual([...out.matchAll(/^REVIEW - (.+?): /gm)].map(m => m[1]).sort(), [verify, 'agents/pm.local.md', PROTOCOL_COPY])
+    assert.deepEqual([await read(root, verify), await read(root, 'agents/pm.local.md'), await readFile(kept, 'utf8')],
+      [KIT['agents/_shared/verify-discipline.template.md'], KIT['agents/pm.local.template.md'], KIT[PROTOCOL]])
+  })
+})
+
+test('a pin that fails between two updates keeps the old pin, and the retry finishes with no review item', async () => {
+  await withUpgradeableInstance(async ({ upstream, root, kit }) => {
+    const oldLock = await lockOf(root), memory = join(root, 'memory')
+    await release(upstream, { 'agents/pm.local.template.md': '# PM rules v2\n', 'memory/pm.template.md': '# PM Memory v2\n' }, 'v2'); await git(kit, 'pull', '-q', '--ff-only')
+    await exec('chmod', ['555', memory])
+    const failed = await pin(root)
+    await exec('chmod', ['755', memory])
+    assert.equal(failed.code, 1, failed.out); assert.match(failed.out, /FAIL - update: memory\/pm\.md .*1 file\(s\) already updated[^]*RESULT: PIN-FAILED/)
+    assert.deepEqual([await lockOf(root), await read(root, 'agents/pm.local.md'), await read(root, 'memory/pm.md')], [oldLock, '# PM rules v2\n', KIT['memory/pm.template.md']])
+    const retry = await pin(root)
+    assert.equal(retry.code, 0, retry.out); assert.match(retry.out, /RESULT: KIT-PINNED/)
+    assert.equal(await read(root, 'memory/pm.md'), '# PM Memory v2\n')
+    await assert.rejects(reviewOf(root), 'a file already updated is not listed')
+  })
+})
+
+test('a pin that is refused updates no team file', async () => {
+  await withUpgradeableInstance(async ({ upstream, root, kit }) => {
+    await write(root, { [PROTOCOL_COPY]: KIT[PROTOCOL], '.claude/settings.json': 'not json' })
+    await release(upstream, { [PROTOCOL]: '# Review protocol v2\n' }, 'v2'); await git(kit, 'pull', '-q', '--ff-only')
+    const { code, out } = await pin(root)
+    assert.equal(code, 1, out); assert.match(out, /RESULT: PIN-FAILED/)
+    assert.equal(await read(root, PROTOCOL_COPY), KIT[PROTOCOL])
   })
 })
 

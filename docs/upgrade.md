@@ -27,10 +27,15 @@ repository pinned by `kit.lock`. Run everything from the instance root.
    ```
 
    `pin-kit.sh` rewrites `kit.lock`, re-copies `.claude/workflows/run-n-rounds.js`
-   and prints one `REVIEW` line per instance file instantiated from a changed
-   seed, including each `.claude/agents/` wrapper, the inline base-agent file
-   and each role file the kit does not ship. It appends the same items to
-   `kit-upgrade-review.md` as open `- [ ]` entries.
+   and goes through the instance files made from a changed seed. A file that is
+   byte for byte the seed of the old pin was never edited: the pin writes the
+   seed of the new pin in its place, keeps its mode and prints an `UPDATED`
+   line (`WOULD UPDATE` with `--dry-run`). Every other file gets a `REVIEW`
+   line, including each `.claude/agents/` wrapper, each role file the kit does
+   not ship, a file whose new seed has a placeholder that bootstrap fills in, a
+   link and a read-only file. The pin appends the `REVIEW` items to
+   `kit-upgrade-review.md` as open `- [ ]` entries. The line before the result
+   counts the files updated and the entries still open.
    It also adds what is missing of the read scope (`scripts/scope-kit-reads.mjs`):
    `.ignore` lines that keep `kit/tests/` and `kit/.github/` out of the
    session's searches, and a
@@ -51,17 +56,18 @@ repository pinned by `kit.lock`. Run everything from the instance root.
    ([context-budget.md](context-budget.md)). It also staffs the code reviewer in such a team when it is
    missing (`scripts/install-code-reviewer.mjs`, below).
    It writes the review entries first, then the engine copy, then the read
-   scope, the `.gitignore` lines, the team's hooks and its code reviewer, then
-   `kit.lock`.
+   scope, the `.gitignore` lines, the team's hooks and its code reviewer. The
+   unedited copies come next, and `kit.lock` last.
    If it fails part-way (`RESULT: PIN-FAILED`), `kit.lock` still names the old
-   commit: fix the cause and run it again. Entries already recorded, open or
-   ticked, are not added twice. A `.pin-lock` directory serializes runs; remove
-   it only if the run that created it died. Do not delete
+   commit: fix the cause and run it again. Some unedited copies may already hold
+   the new seed; the next run leaves them as they are and lists none of them.
+   Entries already recorded, open or ticked, are not added twice. A `.pin-lock`
+   directory serializes runs; remove it only if the run that created it died. Do not delete
    `kit-upgrade-review.md`: the validator cannot tell a deleted record from an
    upgrade with nothing to port.
    Then restart a dashboard that is running with `--watch`: it still runs the
    old kit.
-5. Port each `REVIEW` item by hand. Instance files are never overwritten, so a
+5. Port each `REVIEW` item by hand. A file the team edited is never overwritten, so a
    change to `charter.template.md`, a ledger header, a role seed or the
    instance `CLAUDE.md` seed reaches the project only when the PM copies the
    relevant part across. Read the diff the line names, apply what fits or
@@ -112,8 +118,8 @@ repository pinned by `kit.lock`. Run everything from the instance root.
 | An open periodic review (live Router/Worker team) | Changes with the kit; no file to edit. A reviewer that has its verdict and is due again waits for the next periodic review, so the open one ends. When a review was left open although it waits for no reviewer, `before` now says to end it with `rw-batch.mjs abort --instance .` |
 | Earlier candidates in the brief of a deepening scan (live Router/Worker team) | Changes with the kit; no file to edit. A candidate whose ticket the archive holds as committed is now listed as delivered, with the ticket id. The kit finds the ticket by its `origin`. A ticket committed without one is not found, and its candidate keeps its decision |
 | `periodic-brief` while a smoke is open (live Router/Worker team) | Same refusal. It now names the smoke and says how to end it, and so do the other commands of a review between batches |
-| Other parts of `charter.md`, profiles, roster, role files, ledgers, `CLAUDE.md` | Unchanged; ported by hand from the `REVIEW` list |
-| `agents/pm.local.md` (the team's band rows and PM rules) | Never overwritten; an instance without it copies `kit/agents/pm.local.template.md` once, as `pin-kit.sh` notes |
+| Other parts of `charter.md`, profiles, roster, role files, ledgers, `CLAUDE.md` | A file the team edited or bootstrap filled in: unchanged, ported by hand from the `REVIEW` list. An unedited copy of its seed: updated by `pin-kit.sh` |
+| `agents/pm.local.md` (the team's band rows and PM rules) | Never overwritten once edited; an instance without it copies `kit/agents/pm.local.template.md` once, as `pin-kit.sh` notes |
 | Dashboard quota band | Unchanged; in an instance that never answered, the PM asks the owner once, then runs `kit/scripts/quota-statusline.mjs install` or `decline` (`docs/dashboard.md`, "Quota") |
 | A `code` review over `maxPromptBytes` (live Router/Worker team, external reviewer on) | Changes with the kit; no file to edit. The review is made in several external calls by whole tickets, and goes to the internal reviewer only when one ticket alone is over the limit or a call fails. No limit changes. The PM objects to it once, as to any review: each call with a contested finding is continued once with its own findings, and a finding whose call gives no valid answer goes to the owner. `plan-check` now warns of the largest ticket of a `code` review, counted with the ADRs and rules each call carries. For every external review, a call that no claim accounts for now sends the review, and the batch's later ones, to the internal reviewer and nothing is sent again |
 | The heading of the kit's own run in the dashboard | Changes with the kit; no file to edit. It says "on the committed tree" only when the batch's `commit.json` records that tree as verified. Before a commit it reads "Kit run (whole batch)" |
@@ -122,8 +128,9 @@ repository pinned by `kit.lock`. Run everything from the instance root.
 | `settle --run` of an open batch whose `rw-batch-after.json` was changed | Changes with the kit; no file to edit. It names `abort`, as `commit` does, where it named `after` |
 | The default of `maxPromptBytes` (live Router/Worker team, external reviewer on) | Now 600,000 bytes; it was 400,000. A team with no `profiles/external-reviewer.json` gets the new default. An existing file keeps its value, also when the kit wrote it with the old default: nothing rewrites it. To take the new value, the owner sets `maxPromptBytes` to 600000 in that file. The allowed range is still 100,000 to 1,200,000. A batch already open keeps the value it was opened with |
 | The kit method of a batch ticket (live Router/Worker team) | Removed; no file to edit and no step for the PM. `before` and `plan-check` ignore the `methods` field of a draft and say once, in `notice`, that it can be left out. `rw-smoke.mjs plan` no longer takes `--method`. The signal `method-not-selected` is gone, and the next `settle` closes an open owner to-do about it with no answer (`withdrawn`). An adoption that targeted the signal reads as `unknown`. A batch that an earlier kit opened closes, commits and settles as usual, and the dashboard still shows the method it recorded. An earlier kit cannot read `owner-todo.json` once it holds a withdrawn to-do: before going back to one, remove the to-dos that have `withdrawn` from the file. The worker's brief has one more sentence: before it returns, the worker checks each acceptance clause of its ticket against what it did. Methods for a directly dispatched role (`scripts/role-skills.mjs`) and the `Method:` line of the lifecycle stay |
-| A LOW finding in a batch review's report (live Router/Worker team) | No file to edit for the kit to work. Each entry of `low` is now `{concern, rule, stillPasses}`: a LOW finding about a rule of the brief names it and says in one line why the concern does not fail the rule, and one about no rule has `rule` null. A report with another shape, a rule the brief does not hold, a rule with no reason, or a rule reported as `not-checked` is refused. A brief made before the upgrade is judged as it asked: its report lists lines of text. The records still hold the number of LOW findings, so earlier archives and the dashboard read as before. The review protocol has new sentences on this: `pin-kit.sh` lists the team's copy, `agents/router-worker-review.md`, under `REVIEW`; port them by hand. Until then the brief's report shape still shows the three fields |
-| The link between a failed rule and its HIGH findings in a batch review's report (live Router/Worker team) | No file to edit. A failed rule may name a HIGH finding filed under another failed rule of the same ticket, so one defect that fails two rules is one finding. The kit also links a finding to the failed rule it gives when no row names it. A report is still refused with `REVIEW_FINDING_UNLINKED` when a failed rule names an id that is no finding of the ticket, when a failed rule has no finding, or when a finding is filed under a rule that did not fail. Every report accepted before is still accepted, and the records keep their shape. The review protocol has one new sentence on this: `pin-kit.sh` lists the team's copy, `agents/router-worker-review.md`, under `REVIEW`; port it by hand. Until then the brief's report shape says it |
+| A LOW finding in a batch review's report (live Router/Worker team) | No file to edit for the kit to work. Each entry of `low` is now `{concern, rule, stillPasses}`: a LOW finding about a rule of the brief names it and says in one line why the concern does not fail the rule, and one about no rule has `rule` null. A report with another shape, a rule the brief does not hold, a rule with no reason, or a rule reported as `not-checked` is refused. A brief made before the upgrade is judged as it asked: its report lists lines of text. The records still hold the number of LOW findings, so earlier archives and the dashboard read as before. The review protocol has new sentences on this: `pin-kit.sh` updates the team's copy, `agents/router-worker-review.md`, when it was never edited. It lists an edited copy under `REVIEW`; port them by hand. Until then the brief's report shape still shows the three fields |
+| The link between a failed rule and its HIGH findings in a batch review's report (live Router/Worker team) | No file to edit. A failed rule may name a HIGH finding filed under another failed rule of the same ticket, so one defect that fails two rules is one finding. The kit also links a finding to the failed rule it gives when no row names it. A report is still refused with `REVIEW_FINDING_UNLINKED` when a failed rule names an id that is no finding of the ticket, when a failed rule has no finding, or when a finding is filed under a rule that did not fail. Every report accepted before is still accepted, and the records keep their shape. The review protocol has one new sentence on this: `pin-kit.sh` updates the team's copy, `agents/router-worker-review.md`, when it was never edited. It lists an edited copy under `REVIEW`; port it by hand. Until then the brief's report shape says it |
+| Team files that are unedited copies of a kit seed, such as `agents/router-worker-review.md` | Updated by `pin-kit.sh`, which prints `UPDATED` for each; commit them with the pin. The pin compares the bytes of the file with the seed at the old pin, so one changed character, a missing last newline included, makes it an edited file and a `REVIEW` item. The `.claude/agents/` wrappers and the Router/Worker roster are generated for the team and are never updated this way |
 
 A Router/Worker team: a batch delivers each worker its role file and the files
 that role defers to, and not `profiles/stack.md`, `profiles/project.md`,

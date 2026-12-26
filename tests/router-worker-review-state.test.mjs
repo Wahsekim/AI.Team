@@ -56,6 +56,7 @@ test('after puts a flagged batch in review: the lock is free, the workers write 
   assert.deepEqual([boundary.wrappers[SEC].duty, boundary.wrappers[ARCH].duty], ['review', 'review']);
   assert.deepEqual(f.after.commits.map(commit => commit.ticket), ['US-01', 'US-02', 'US-03'], 'after plans the commits; commit gates them on the verdicts');
   assert.ok(JSON.parse(f.read('profiles/team-mode.json')).ownFiles.includes('agents/router-worker-review.md'), 'the switch installs the review protocol as a file of the mode, packed with it');
+  assert.equal(f.read('agents/router-worker-review.md'), readFileSync(new URL('../config/router-worker/review-protocol.md', import.meta.url), 'utf8'), 'a byte copy: pin-kit.sh updates it only while it is one');
 });
 
 test('a batch in which no ticket changed a file closes with no review', async t => {

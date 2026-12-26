@@ -5,17 +5,18 @@
 # Usage: kit/scripts/pin-kit.sh [--dry-run] [ROOT]   (default ROOT: .)
 #
 # Run AFTER moving kit/ to the reviewed commit (git -C kit pull --ff-only, or a
-# submodule update). It rewrites kit.lock, re-copies the engine, and lists the
-# seeds that changed since the old pin whose instantiated twins exist in the
-# instance — those are ported by hand; instance files are never overwritten.
-# Each listed seed is appended to kit-upgrade-review.md as an open '- [ ]' item;
+# submodule update). It rewrites kit.lock, re-copies the engine, and goes through
+# the seeds that changed since the old pin whose instantiated twins exist in the
+# instance. A twin that is byte for byte the seed of the old pin is replaced with
+# the seed of the new one (UPDATED); every other twin is ported by hand (REVIEW).
+# Each REVIEW seed is appended to kit-upgrade-review.md as an open '- [ ]' item;
 # validate-team.sh fails the deployment until every item is ticked ('- [x]',
 # ported or declined with a note), so a missed port cannot stay silent.
 #
 # Write order: review items, then the engine copy, then the read scope
 # (scope-kit-reads.mjs), the locks in .gitignore (ignore-locks.mjs) and the owner-todo, command-exit and large-output hooks of a Router/Worker
 # team (install-team-hooks.mjs), its external-reviewer setting (install-external-setting.mjs) and its code reviewer
-# (install-code-reviewer.mjs; a refusal of that one is printed and does not stop the pin), then kit.lock. kit.lock is
+# (install-code-reviewer.mjs; a refusal of that one is printed and does not stop the pin), then the unedited copies, then kit.lock. kit.lock is
 # the commit point, so a run that fails part-way leaves the old pin and a retry
 # repeats the remaining steps; items already recorded (open or ticked) are not
 # appended again.
@@ -124,6 +125,22 @@ review_item() {
   ITEMS="$ITEMS$1 <- kit/$2 ($(printf '%.7s' "$OLD")..$(printf '%.7s' "$NEW"))
 "
 }
+UPDATES=""
+same_as_seed() { git -C "$KIT" cat-file blob "$1:$3" 2>/dev/null | cmp -s - "$ROOT/$2"; }
+copied_item() {
+  [ -f "$ROOT/$1" ] || return 0
+  # Install fills these two placeholders, so the seed alone is not what it would write.
+  if ! git -C "$KIT" grep -qE '\{\{(PROJECT_NAME|PRODUCT_REPO_PATH)' "$NEW" -- "$2"; then
+    if same_as_seed "$NEW" "$1" "$2"; then return 0; fi
+    if [ ! -L "$ROOT/$1" ] && [ -w "$ROOT/$1" ] && git -C "$KIT" cat-file -e "$NEW:$2" 2>/dev/null && same_as_seed "$OLD" "$1" "$2"; then
+      [ "$DRY" = 0 ] || echo "WOULD UPDATE - $1: an unedited copy of kit/$2, which changed since the old pin"
+      UPDATES="$UPDATES$1	$2
+"
+      return 0
+    fi
+  fi
+  review_item "$1" "$2"
+}
 if [ "$OLD" != "unversioned" ] && git -C "$KIT" cat-file -e "$OLD^{commit}" 2>/dev/null; then
   while IFS= read -r seed; do
     [ -n "$seed" ] || continue
@@ -134,7 +151,7 @@ if [ "$OLD" != "unversioned" ] && git -C "$KIT" cat-file -e "$OLD^{commit}" 2>/d
           case "${f##*/}" in README.md|INLINE_BASE_AGENT_MODE.md|*.template.md) continue ;; esac
           review_item ".claude/agents/${f##*/}" "$seed"
         done ;;
-      agents/_seeds/INLINE_BASE_AGENT_MODE.template.md) review_item ".claude/agents/INLINE_BASE_AGENT_MODE.md" "$seed" ;;
+      agents/_seeds/INLINE_BASE_AGENT_MODE.template.md) copied_item ".claude/agents/INLINE_BASE_AGENT_MODE.md" "$seed" ;;
       agents/agent-file.template.md)
         # A role file the kit ships is already listed by its own path.
         for f in "$ROOT"/agents/*.md; do
@@ -145,10 +162,10 @@ if [ "$OLD" != "unversioned" ] && git -C "$KIT" cat-file -e "$OLD^{commit}" 2>/d
         done ;;
       CLAUDE.instance.template.md) review_item "CLAUDE.md" "$seed" ;;
       # A Router/Worker team holds its own copy of the batch review protocol.
-      config/router-worker/review-protocol.md) review_item "agents/router-worker-review.md" "$seed" ;;
-      *.template.md) review_item "${seed%.template.md}.md" "$seed" ;;
-      *.template.json) review_item "${seed%.template.json}.json" "$seed" ;;
-      agents/*.md) review_item "$seed" "$seed" ;;
+      config/router-worker/review-protocol.md) copied_item "agents/router-worker-review.md" "$seed" ;;
+      *.template.md) copied_item "${seed%.template.md}.md" "$seed" ;;
+      *.template.json) copied_item "${seed%.template.json}.json" "$seed" ;;
+      agents/*.md) copied_item "$seed" "$seed" ;;
     esac
   done <<EOF_SEEDS
 $(git -C "$KIT" diff --name-only "$OLD" "$NEW")
@@ -162,6 +179,7 @@ fi
 
 if [ "$DRY" = 1 ]; then
   scope_reads
+  echo "NOTE - team files with a changed seed: $(printf '%s' "$UPDATES" | grep -c .) would be updated, $(printf '%s' "$ITEMS" | grep -c .) to review"
   echo "RESULT: DRY-RUN — would pin $OLD -> $NEW and re-copy $ENGINE; nothing written."
   exit 0
 fi
@@ -191,9 +209,26 @@ mkdir -p "$ROOT/.claude/workflows" || failpin "mkdir: .claude/workflows failed"
 TMP="$ROOT/$ENGINE.pin-tmp.$$"
 if ! { cp "$KIT/$ENGINE" "$TMP" && mv "$TMP" "$ROOT/$ENGINE"; }; then rm -f "$TMP"; failpin "copy: $ENGINE failed; the pin is unchanged"; fi
 scope_reads
+UPDATED=0
+while IFS='	' read -r file seed; do
+  [ -n "$file" ] || continue
+  TMP="$ROOT/$file.pin-tmp.$$"
+  # cp -p carries the file's mode over to the new content.
+  if ! { same_as_seed "$OLD" "$file" "$seed" && cp -p "$ROOT/$file" "$TMP" \
+    && git -C "$KIT" cat-file blob "$NEW:$seed" > "$TMP" && mv "$TMP" "$ROOT/$file"; }; then
+    rm -f "$TMP"
+    failpin "update: $file could not be written or was edited during this run; $UPDATED file(s) already updated to the new kit, the pin is unchanged. Run the pin again: it goes on from here"
+  fi
+  UPDATED=$((UPDATED + 1))
+  echo "UPDATED - $file: was an unedited copy of kit/$seed; now the new version"
+done <<EOF_UPDATES
+$UPDATES
+EOF_UPDATES
 TMP="$ROOT/kit.lock.pin-tmp.$$"
 if ! { printf 'instance_schema=1\nkit_commit=%s\n' "$NEW" > "$TMP" && mv "$TMP" "$ROOT/kit.lock"; }; then
   rm -f "$TMP"; failpin "write: kit.lock failed"
 fi
 echo "NOTE - a dashboard that is running (dashboard.mjs --watch) still runs the old kit: restart its command"
+OPEN=$(grep -c '^- \[ \] ' "$ROOT/kit-upgrade-review.md" 2>/dev/null) || OPEN=0
+echo "NOTE - team files with a changed seed: $UPDATED updated, $OPEN to review in kit-upgrade-review.md"
 echo "RESULT: KIT-PINNED — $OLD -> $NEW; run kit/scripts/validate-team.sh --mode deployment $ROOT"
