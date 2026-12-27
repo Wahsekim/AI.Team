@@ -179,6 +179,7 @@ export const STRINGS = {
     tell: 'Tell the PM. Send this in the PM session as a message of its own.',
     message: 'Show the PM\'s message',
     found: 'Show what was found',
+    note: 'Note from the PM',
     copy: 'Copy',
     copied: 'Copied',
     copyFailed: 'Copy failed',

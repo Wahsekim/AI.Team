@@ -9,7 +9,8 @@ import { finalOf } from './review-judge.mjs';
 // ADR 0012, decision 14: a ticket that resumes held work, as ADR 0011's amendment "a rejection counts with the work it resumes"
 // recognizes it, is reviewed by every role whose outcome held that work, and that role's brief carries its findings on it.
 // A `rejected` line is an `accepted-by-author` finding's or the legacy value; `held-for-owner` is an `escalated` finding's.
-const HELD = ['rejected', 'held-for-owner'], HELD_BY = ['accepted-by-author', 'escalated'];
+const HELD = ['rejected', 'held-for-owner'];
+export const HELD_BY = ['accepted-by-author', 'escalated'];
 const same = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
 const readJSON = path => { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; } };
 const verdictsIn = (instance, runId) => { const entries = readJSON(join(instance, ARCHIVE, runId, 'reviews.json'))?.entries; return Array.isArray(entries) ? entries : []; };
