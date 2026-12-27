@@ -151,3 +151,22 @@ test('two add calls at once both land', async t => {
   const items = record(inst).items
   assert.deepEqual(items.map(item => item.id).sort(), ['F-001', 'F-002', 'F-003'])
 })
+
+test('list --unadopted prints the findings no change was adopted against, the newest first, twenty at most, each on one bounded line', t => {
+  const inst = instance(t)
+  assert.equal(run(inst, ['list', '--unadopted']).stdout, 'No finding without an adoption.\n')
+  for (let n = 1; n <= 23; n++) assert.equal(add(inst, { ...OWNER, title: n === 23 ? `Problem 23 ${'x'.repeat(164)}${'😀'.repeat(60)}` : `Problem ${n}` }).status, 0)
+  assert.equal(run(inst, ['adopt', 'F-022', '--change', 'lesson L-12', '--signal', 'board-stale']).status, 0)
+  const lines = run(inst, ['list', '--unadopted']).stdout.trimEnd().split('\n')
+  assert.deepEqual(lines.slice(0, -1).map(line => line.slice(0, 5)), ['F-023', 'F-021', ...Array.from({ length: 18 }, (_, i) => `F-${String(20 - i).padStart(3, '0')}`)])
+  assert.equal(lines[1], 'F-021  owner  pending  Problem 21')
+  assert.ok(lines[0].length <= 200 && lines[0].endsWith('…'), `a long title is cut: ${lines[0].length}`)
+  assert.ok(!lines[0].includes('\uFFFD'), 'the cut splits no character')
+  assert.equal(lines.at(-1), '22 findings without an adoption, the 20 newest shown')
+  assert.equal(run(inst, ['adopt', 'F-023', '--change', 'c', '--signal', 's']).status, 0)
+  for (let n = 1; n <= 20; n++) if (n !== 5) assert.equal(run(inst, ['adopt', `F-${String(n).padStart(3, '0')}`, '--change', 'c', '--signal', 's']).status, 0)
+  assert.equal(run(inst, ['list', '--unadopted']).stdout, 'F-021  owner  pending  Problem 21\nF-005  owner  pending  Problem 5\n2 findings without an adoption\n')
+  refused(run(inst, ['list', '--unadopted', '--json']), /usage/)
+  refused(run(inst, ['list', '--unadopted', '--unadopted']), /--unadopted is given twice/)
+  refused(run(inst, ['add', '--unadopted'], JSON.stringify(SYSTEM)), /usage/)
+})

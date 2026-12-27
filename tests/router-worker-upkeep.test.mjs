@@ -55,7 +55,7 @@ test('coaching is due on the batch\'s own triggers and on triggers no coaching d
   const quiet = team(t, { next: 12, coaching: '[005]' });
   assert.deepEqual(upkeepOf({ instance: quiet.root, runId: 'rw-x', triggers: [] }).coaching, { due: false, lastCoaching: '[005]', triggers: [], queued: [] });
   const own = upkeepOf({ instance: quiet.root, runId: 'rw-x', triggers: [{ code: 'REVIEW_NOT_PASSED', detail: 'US-01 rejected by security' }] });
-  assert.equal(own.coaching.due, true); assert.match(own.next[0], /^Dispatch the Coach once with every trigger listed and the output of `bash kit\/scripts\/lessons-stats\.sh \.` and of `node kit\/scripts\/kit-signals\.mjs --instance \.` in its brief; then set last_coaching_lifecycle_entry/);
+  assert.equal(own.coaching.due, true); assert.match(own.next[0], /^Dispatch the Coach once with every trigger listed and the output of `bash kit\/scripts\/lessons-stats\.sh \.`, of `node kit\/scripts\/kit-signals\.mjs --instance \.` and of `node kit\/scripts\/finding\.mjs list --unadopted --instance \.` in its brief; then set last_coaching_lifecycle_entry/);
   const many = team(t, { next: 90, coaching: '[005]' });
   assert.deepEqual(upkeepOf({ instance: many.root, runId: 'rw-x', triggers: [] }).coaching, { due: false, lastCoaching: '[005]', triggers: [], queued: [] });
   const queued = team(t, { next: 12, coaching: '[005]' });
@@ -63,7 +63,7 @@ test('coaching is due on the batch\'s own triggers and on triggers no coaching d
   queued.batch('rw-b', { first: 7, day: 2, triggers: [{ code: 'BATCH_FINDINGS', detail: 'WRITE_OUTSIDE_PATHS' }] });
   const { coaching, next } = upkeepOf({ instance: queued.root, runId: 'rw-c', triggers: [] });
   assert.deepEqual(coaching.queued, [{ runId: 'rw-b', triggers: [{ code: 'BATCH_FINDINGS', detail: 'WRITE_OUTSIDE_PATHS' }] }], 'the coaching at [005] drained the batch opened before it');
-  assert.equal(coaching.due, true); assert.match(next[0], /^Dispatch the Coach once with every trigger listed, the queued ones included, and the output of `bash kit\/scripts\/lessons-stats\.sh \.` and of `node kit\/scripts\/kit-signals\.mjs --instance \.` in its brief;/);
+  assert.equal(coaching.due, true); assert.match(next[0], /^Dispatch the Coach once with every trigger listed, the queued ones included, and the output of `bash kit\/scripts\/lessons-stats\.sh \.`, of `node kit\/scripts\/kit-signals\.mjs --instance \.` and of `node kit\/scripts\/finding\.mjs list --unadopted --instance \.` in its brief;/);
 });
 
 test('the count trigger an earlier kit recorded in a settlement calls no Coach; the other triggers beside it still do', t => {
@@ -82,7 +82,7 @@ test('the validator warns on a coaching trigger left undrained for two batches a
   assert.deepEqual(upkeepWarnings(f.root).filter(line => /coaching/.test(line) && !/WF-18/.test(line)), [], 'one batch after the trigger is not yet stale');
   f.batch('rw-c', { first: 20, day: 3 });
   const [coaching, hardening] = upkeepWarnings(f.root);
-  assert.match(coaching, /^batch rw-a settled with coaching due \(LIMIT_REACHED\) and 2 batch\(es\) settled after it with no coaching recorded since \(last_coaching_lifecycle_entry: none\): dispatch the Coach once with the triggers the next settle lists and the output of `bash kit\/scripts\/lessons-stats\.sh \.` and of `node kit\/scripts\/kit-signals\.mjs --instance \.` in its brief, then set last_coaching_lifecycle_entry/);
+  assert.match(coaching, /^batch rw-a settled with coaching due \(LIMIT_REACHED\) and 2 batch\(es\) settled after it with no coaching recorded since \(last_coaching_lifecycle_entry: none\): dispatch the Coach once with the triggers the next settle lists and the output of `bash kit\/scripts\/lessons-stats\.sh \.`, of `node kit\/scripts\/kit-signals\.mjs --instance \.` and of `node kit\/scripts\/finding\.mjs list --unadopted --instance \.` in its brief, then set last_coaching_lifecycle_entry/);
   assert.match(hardening, /^WF-18 is "deferred: no code yet" in profiles\/project\.md while batches committed 2 ticket\(s\).*set it to enabled/);
   f.put('memory/pm.md', memory({ coaching: '[025]' }));
   f.put('profiles/project.md', 'workflow_status:\n  WF-18: "enabled"\n');

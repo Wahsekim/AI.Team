@@ -82,6 +82,8 @@ is written. Each adoption is written as `adopt` does, with `run` the last
 batch of the archive settled or marked not metered, and the entry gets an
 `Adoptions` field with the `A-` ids. One already on the finding with the same
 change, signal and run is that adoption, so a close given again adds nothing.
+The Coach names the finding from the `list --unadopted` output in its brief
+(the coaching step of `upkeep.next` asks for it).
 
 ## Commands
 
@@ -96,6 +98,7 @@ node kit/scripts/finding.mjs detect F-002 --signal board-stale --instance .   # 
 #   or: --undetectable "only the owner sees the screen"
 node kit/scripts/finding.mjs adopt F-001 --change "lesson L-12 in agents/lessons.md" --signal board-stale --run rw-0001 --instance .
 node kit/scripts/finding.mjs list --instance .          # one line per finding, then the counts; --json prints the record
+node kit/scripts/finding.mjs list --unadopted --instance .   # for the Coach's brief: the findings without an adoption, the newest first, 20 at most
 ```
 
 ## Found by the system first
