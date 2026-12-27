@@ -117,8 +117,8 @@ during the call. A judged call the meter does not hold is a finding,
 `REVIEW_NOT_METERED`, with null usage. A batch flagged for review whose
 verdicts are missing is refused. The exception is a batch archived by `abort`
 before any verdict: it settles with an empty `reviews`, and it is still refused
-when the record of the abort or a `REVIEW` line of the ledger shows that a
-verdict was given. A reviewer call that `abort` cut off before its verdict has
+when the record of the abort or a `REVIEW` line of the ledger, or of an
+archive a rotation moved it to, shows that a verdict was given. A reviewer call that `abort` cut off before its verdict has
 no entry in `reviews`, so its tokens are not in `reviewCost`. A call the
 external reviewer answered is no kit call: its row has `provider`, and its
 usage is in `external` (see "Routing of a batch review", Accounting).

@@ -4,6 +4,8 @@ import { createHash } from 'node:crypto';
 export const RECORD = /^Rotated \d{4}-\d{2}-\d{2}: \d+ lines moved to agents\/archive\/(\S+)\.\r?\n?$/;
 export const recordLine = (today, moved, archive) => `Rotated ${today}: ${moved.length} lines moved to ${archive}.\n`;
 
+export const DECISIONS_ARCHIVE = 'pm-decisions-archive-';
+
 // `<prefix><from>_<to>-<digest8>.md`: the dates are those the moved lines start with, and the digest keeps two rotations of one day apart.
 export function datedName(prefix, moved, dateOf) {
   const dates = moved.map(line => dateOf.exec(line)?.[1]).filter(Boolean).sort();

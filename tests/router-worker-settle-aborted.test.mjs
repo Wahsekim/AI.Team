@@ -2,7 +2,7 @@
 // for no verdict of them. A verdict that was given is still asked for.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { digest } from '../src/loop/contracts.mjs';
@@ -72,6 +72,29 @@ test('a verdict that the ledger no longer names is still asked for when abort we
   const ledger = join(b.f.root, 'pm-decisions.md');
   writeFileSync(ledger, b.f.ledger().split('\n').filter(line => !line.includes(`REVIEW ${b.open.runId} `)).join('\n'));
   refusedAsMissing(b.settle());
+});
+
+test('a verdict whose ledger line a rotation moved to an archive is still asked for', async t => {
+  const b = await inReview(t); codePassed(b.f);
+  giveUp(b);
+  rmSync(b.archive('reviews.json'));
+  const path = b.archive('abandoned.json'), { digest: _, held: __, ...earlier } = JSON.parse(readFileSync(path, 'utf8'));
+  writeFileSync(path, JSON.stringify({ ...earlier, digest: digest(earlier) }));
+  const ledger = join(b.f.root, 'pm-decisions.md'), judged = line => line.includes(` REVIEW ${b.open.runId} `), lines = b.f.ledger().split('\n');
+  assert.ok(lines.some(judged));
+  mkdirSync(join(b.f.root, 'agents/archive'), { recursive: true });
+  writeFileSync(join(b.f.root, 'agents/archive/pm-decisions-archive-2026-01-01_2026-01-01-0a1b2c3d.md'), lines.filter(judged).join('\n') + '\n');
+  writeFileSync(ledger, lines.filter(line => !judged(line)).join('\n'));
+  refusedAsMissing(b.settle());
+});
+
+test('an abort whose ledger cannot be read is refused as a batch without its verdicts', async t => {
+  const b = await inReview(t); giveUp(b);
+  const ledger = join(b.f.root, 'pm-decisions.md'), kept = readFileSync(ledger);
+  rmSync(ledger); mkdirSync(ledger);
+  refusedAsMissing(b.settle());
+  rmSync(ledger, { recursive: true }); writeFileSync(ledger, kept);
+  settledWhole(b.settle());
 });
 
 test('a batch that was not aborted and lacks its verdicts is refused as before', async t => {

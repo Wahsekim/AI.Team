@@ -9,6 +9,8 @@ import { settleEngineRun, Refusal as SettlementRefusal } from './launch-settle.m
 import { readBoundary, stateOf } from './write-boundary.mjs';
 import { BATCH_FILE, AFTER_FILE, RETURN_FILE, SETTLE_FILE, VERDICTS_FILE, EXTERNAL_FILE, REVIEW_FILE, ARCHIVE, RUN_ID, oneLine, plain, given } from './batch-files.mjs';
 import { proposedTokens } from './batch-limits.mjs';
+import { ARCHIVE as LOG_ARCHIVE } from '../rotate/caps.mjs';
+import { DECISIONS_ARCHIVE } from '../rotate/names.mjs';
 import { recordedCalls, splitIn } from './external-call-state.mjs';
 import { firstProblem, secondProblem } from './review-split.mjs';
 import { routedSetting } from './external-setting.mjs';
@@ -82,15 +84,23 @@ function keep({ instance, folder, target, record, runId }) {
   const home = join(instance, ARCHIVE, runId);
   if (folder === instance && exists(home)) place(target, join(home, 'settlement.json'));
 }
+// Whether the ledger, or an archive a rotation moved its lines to, holds a verdict of the run.
+const REVIEW_LINE = /^\d{4}-\d{2}-\d{2} REVIEW (\S+) /;
+function judgedIn(instance, runId) {
+  const moved = exists(join(instance, LOG_ARCHIVE)) ? readdirSync(join(instance, LOG_ARCHIVE)).filter(name => name.startsWith(DECISIONS_ARCHIVE)).map(name => join(LOG_ARCHIVE, name)) : [];
+  return [LEDGER, ...moved].some(name => readFileSync(join(instance, name), 'utf8').split('\n').some(line => REVIEW_LINE.exec(line)?.[1] === runId));
+}
 // abort cancels the reviews not yet judged, and a batch without a verdict has no record of verdicts. Where abort weighed a verdict,
 // or the ledger names one, that record was lost, and it is still asked for. An abort before 2026-11-26 recorded no `held`.
+// A ledger that cannot be read proves no abort before a verdict.
+const noVerdictIn = (instance, runId) => { try { return !judgedIn(instance, runId); } catch { return false; } };
 function reviewsCancelled({ instance, folder, names, after }) {
   if (folder === instance || exists(join(folder, names.reviews))) return false;
   const note = readJSON(join(folder, 'abandoned.json'));
   if (!intact(note, 'batch-archived-without-commit') || note.runId !== after.runId) return false;
   const unjudged = note.held?.filter(entry => entry.reason === 'not-reviewed').map(entry => entry.ticket);
   return (!unjudged || Object.values(after.reviews).every(review => review.tickets.every(ticket => unjudged.includes(ticket))))
-    && !readFileSync(join(instance, LEDGER), 'utf8').includes(` REVIEW ${after.runId} `);
+    && noVerdictIn(instance, after.runId);
 }
 // ADR 0011, decision 23: each judged reviewer call is set against the authorization frozen with the batch. Its meter row
 // is the main-session agent of the reviewer's wrapper whose transcript is the one the verdict was judged from. ADR 0012,
