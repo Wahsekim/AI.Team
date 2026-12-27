@@ -326,7 +326,7 @@ verification commands of `after` and of each brief, and an external review.
 It ends with one summary and the prompts to dispatch, each printed as
 `review-brief` prints it. A brief the external reviewer answered has its
 verdict there instead, and the kit wrote its lifecycle entry; the summary
-names one it could not write. The entry of each internal reviewer call stays yours;
+names one it could not write. The entry of each internal reviewer call stays yours to open;
 the summary gives its `--review` value and the estimate `before` recorded for it.
 
 **Run it again** after any stop, failure or kill. It reads the records before
@@ -424,6 +424,24 @@ node kit/scripts/rw-batch.mjs amber-decide --instance . --run <run id> --reviewe
 The decision is another line on the same concern, with `reason`; the latest
 counts. The ledger gets `AMBER CONCERN <run id> <ticket> (R) <OUTCOME>: <reason>`.
 A concern the record does not hold is refused (`AMBER_DECISION_REFUSED`).
+
+**The lifecycle entry of an internal reviewer.** Once the verdict is on record,
+also when it stops `finish`, `finish` closes the open entry whose `- Review:`
+line names the call. An accepted report gives `completed` and progress `yes`, a
+refused one `failed` and `no`. `Tokens:` is the `harness_eq` that
+`measure-spawn.mjs` reads from the agent's record, the figure `settle` counts.
+The usage of a later second answer is in the settlement only. A closed entry is
+left as it is, and `finish` opens none. It leaves the entry open, and the line of
+`review-R` gives the reason and the `lifecycle-entry.mjs close` command, when:
+
+- the agent has not finished, or the runtime does not say that it did;
+- the record is not the one the verdict was judged from, or also holds an
+  earlier attempt;
+- more than one open entry names the call;
+- the entry or the ledger cannot be written.
+
+The verdict stands and `finish` goes on. The same `--review` given again tries
+the entry again.
 
 It runs no step of `close`: when one is not done, it names it and runs nothing.
 Run it again as you run `close`: what the records show as done is skipped, one
