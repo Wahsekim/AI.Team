@@ -114,10 +114,14 @@ ledger line states both. A call over its authorization puts the batch in
 `review` and adds an `authorizationPerReviewerCall` entry to `limits` with a
 proposal; nothing is held or undone, as the reviewer's turn limit was the brake
 during the call. A judged call the meter does not hold is a finding,
-`REVIEW_NOT_METERED`, with null usage. A reviewed batch whose verdicts are
-missing is refused. A call the external reviewer answered is no kit call: its
-row has `provider`, and its usage is in `external` (see "Routing of a batch
-review", Accounting).
+`REVIEW_NOT_METERED`, with null usage. A batch flagged for review whose
+verdicts are missing is refused. The exception is a batch archived by `abort`
+before any verdict: it settles with an empty `reviews`, and it is still refused
+when the record of the abort or a `REVIEW` line of the ledger shows that a
+verdict was given. A reviewer call that `abort` cut off before its verdict has
+no entry in `reviews`, so its tokens are not in `reviewCost`. A call the
+external reviewer answered is no kit call: its row has `provider`, and its
+usage is in `external` (see "Routing of a batch review", Accounting).
 
 `settle` prints `reviewRoutes` beside the record, one line per entry of
 `reviews`: whether the external or the internal reviewer made it, and, for an

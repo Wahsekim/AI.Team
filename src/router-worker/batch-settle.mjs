@@ -82,13 +82,23 @@ function keep({ instance, folder, target, record, runId }) {
   const home = join(instance, ARCHIVE, runId);
   if (folder === instance && exists(home)) place(target, join(home, 'settlement.json'));
 }
+// abort cancels the reviews not yet judged, and a batch without a verdict has no record of verdicts. Where abort weighed a verdict,
+// or the ledger names one, that record was lost, and it is still asked for. An abort before 2026-11-26 recorded no `held`.
+function reviewsCancelled({ instance, folder, names, after }) {
+  if (folder === instance || exists(join(folder, names.reviews))) return false;
+  const note = readJSON(join(folder, 'abandoned.json'));
+  if (!intact(note, 'batch-archived-without-commit') || note.runId !== after.runId) return false;
+  const unjudged = note.held?.filter(entry => entry.reason === 'not-reviewed').map(entry => entry.ticket);
+  return (!unjudged || Object.values(after.reviews).every(review => review.tickets.every(ticket => unjudged.includes(ticket))))
+    && !readFileSync(join(instance, LEDGER), 'utf8').includes(` REVIEW ${after.runId} `);
+}
 // ADR 0011, decision 23: each judged reviewer call is set against the authorization frozen with the batch. Its meter row
 // is the main-session agent of the reviewer's wrapper whose transcript is the one the verdict was judged from. ADR 0012,
 // decision 23: a call the external reviewer answered is no kit call; its usage is in `external`, in the provider's unit.
 // An internal call whose brief fell back from the external reviewer names the reason, unless its role was not routed.
-function reviewCalls({ batch, after, kept, meter, claims = {} }) {
+function reviewCalls({ batch, after, kept, cancelled, meter, claims = {} }) {
   const flagged = Object.keys(after.reviews ?? {}).length > 0;
-  need(!flagged || kept, `The batch was reviewed, and its verdicts (${VERDICTS_FILE}) are missing; it cannot be settled`);
+  need(!flagged || kept || cancelled(), `The batch was reviewed, and its verdicts (${VERDICTS_FILE}) are missing; it cannot be settled`);
   const verdicts = kept?.entries ?? [];
   need(!kept || (kept.runId === batch.runId && Array.isArray(verdicts) && verdicts.every(entry => intact(entry, 'review-verdict') && entry.runId === batch.runId)), `${VERDICTS_FILE} was changed, or belongs to another batch`);
   // A finalization (ADR 0012, decision 5) is no reviewer call: it names the transcript of the call it finalizes.
@@ -226,7 +236,7 @@ export function settleBatch({ teamRoot, instanceRoot, meter, rules, runId }) {
     }
     // A reviewer call over its authorization is reported; the turn limit was its brake, and no ticket is held for it.
     const kept = readJSON(at('reviews')), { external, claims } = externalOf(at('external'), batch.runId, routedSetting(batch.externalReviewer), kept?.entries, kept?.reviews);
-    const { reviews, findings: reviewFindings } = reviewCalls({ batch, after, kept, meter, claims }), over = reviews.filter(entry => entry.overrun);
+    const { reviews, findings: reviewFindings } = reviewCalls({ batch, after, kept, cancelled: () => reviewsCancelled({ instance, folder, names, after }), meter, claims }), over = reviews.filter(entry => entry.overrun);
     const reviewCost = reviews.reduce((total, entry) => total + (entry.spentTokens ?? 0), 0), findings = [...settled.findings, ...reviewFindings];
     if (over.length) { const observed = Math.max(...over.map(entry => entry.spentTokens)); limits.push({ limit: 'authorizationPerReviewerCall', observed, current: over[0].authorizedTokens, proposal: { authorizationPerReviewerCall: proposedTokens(observed) }, reviews: over.map(({ reviewer, attempt }) => ({ reviewer, attempt })) }); }
     // Information for the owner, outside the status: a ticket that passed while its checker last saw one of its commands exit other than 0.
