@@ -112,7 +112,9 @@ budget per ticket: those come from the team. Rules:
 
 **A ticket that runs again.** A ticket ran before when an archived batch ran
 it, under its id, as the ticket it names in `continues` or as the ticket whose
-saved patch it resumes, and the kit did not commit it. File earlier work under
+saved patch it resumes, and the kit did not commit it. The runs of every other
+ticket that took up the same work count too, except the other half of a split
+filed in the same batch. File earlier work under
 a new id only with `continues` or `resume`, so its runs stay on one count. `before` refuses it until it carries a `replan`, and names
 where the evidence of its latest run is. Read it: `after.json` and
 `return.json` in `batches/<run id>/`, and the saved patch. Decide whether the

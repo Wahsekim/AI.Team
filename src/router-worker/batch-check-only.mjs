@@ -44,7 +44,7 @@ function archiveOf(instance, ticketId, patch) {
 }
 
 // Whether that batch gives the ticket's saved work as passed, judged by no reviewer and not run since: {problem} or
-// {runId, batch, after, frozen, earlier}. `runs`: the ticket's runs the kit did not commit, oldest first (earlier-runs.mjs).
+// {runId, batch, after, frozen, earlier}. `runs`: the runs of the ticket's own line the kit did not commit, oldest first (earlier-runs.mjs).
 export function passedIn(instance, ticketId, patch, runs) {
   const archive = archiveOf(instance, ticketId, patch);
   if (!archive) return { problem: notSaved(ticketId) };

@@ -330,8 +330,14 @@ recognition as a rejection's `resumedFrom`). The `continues` and `resume` that
 the archives froze for the ticket's own id and for each ticket so reached,
 since the kit last committed that id, are followed in turn, back to the first
 filing: a ticket filed again under its id need not repeat the `continues` an
-archived filing of it carried. A ticket that continues the same earlier ticket (the other
-half of a split) is not reached, and its runs are its own. `continues` is for
+archived filing of it carried. The links are followed the other way too: a ticket that
+took up the work of any ticket so reached counts, and so on through the whole
+tree. Tickets that took up the same ticket in one batch are the halves of a
+split: the other half, and what is reached only through it, is not reached, and
+its runs are its own. A ticket filed again beside one that takes it up is a
+half of that split too. A half filed in a later batch than the other is reached
+and counts. A link counts in this direction only while the kit has committed
+neither of its two tickets since it was filed. `continues` is for
 work done again from nothing or split under a new id; `before` refuses one that
 names the ticket itself or an id no archived batch holds. Tickets that
 only share a file are not one piece of work: paths count for nothing (owner
@@ -350,7 +356,8 @@ A ticket with at least one earlier run is replanned, not handed out again:
   ticket's status), the engine's return kept beside it as `return.json` (the
   worker's and the checker's reports), and the saved patch under `left/` or
   `reviews/held/` when there is one; and the three texts to write.
-- **The `replan` of the latest earlier run, unchanged**: refused. A `replan`
+- **The `replan` of the latest earlier run, unchanged**: refused. The runs of
+  another continuation of the same work are left out of this comparison. A `replan`
   on a ticket with no earlier run is refused too.
 - **Opened**: once the record is written, one ledger line per such ticket names
   the runs and the replan for the owner's spot review, and is the report to
@@ -396,8 +403,8 @@ Reviewer calls are not in the sum. A ticket at both limits gets both
 escalations at once. The factor of two is a constant of the kit.
 
 Each archive's batch record is read once, its `after.json`, `commit.json` and
-`commits.json` once each, with no Git call; the digest of saved patches is read
-only for a `resume` outside `left/` and `reviews/held/`.
+`commits.json` once each, with no Git call; each saved patch is hashed once when
+the ticket or an archived one has a `resume`.
 
 ### Running with no owner present
 
