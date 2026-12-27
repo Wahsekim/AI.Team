@@ -26,6 +26,8 @@ const stillOpen = id => `The review ${plain(id)} is still open: the batch ran be
 function finishArchived(instance, record, closed) {
   const id = closed?.runId ?? record?.runId ?? readJSON(join(instance, PROGRESS_FILE))?.runId, folder = typeof id === 'string' && RUN_ID.test(id) ? join(instance, ARCHIVE, id) : null, note = folder && readJSON(join(folder, 'abandoned.json'));
   if (!intact(note, 'batch-archived-without-commit') || note.runId !== id) return null;
+  // The clearing removes the batch record first: one that stands with no after record is not what an abort left.
+  if (exists(join(instance, BATCH_FILE)) && !exists(join(instance, AFTER_FILE))) return null;
   const same = ([name, file]) => { try { return readFileSync(join(folder, name)).equals(readFileSync(join(instance, file))); } catch { return false; } };
   const still = Object.entries(recordsFor(readJSON(join(folder, 'batch.json')))).filter(([, file]) => exists(join(instance, file)));
   if (!still.every(same)) return null;
@@ -44,8 +46,10 @@ export function abortBatch({ teamRoot, instanceRoot, notClosed, testOnlyBase }) 
     const profile = readJSON(join(instance, MODE_FILE)), productRoot = profile?.spec?.project?.productRoot;
     need(profile?.mode === 'router-worker' && profile.status === 'live' && typeof productRoot === 'string', 'The team is not live in Router/Worker mode');
     need(!exists(join(instance, JOURNAL)), 'A mode switch was interrupted; roll it back first with: team-mode.mjs switch recover --instance <instance-root>');
-    const record = readJSON(join(instance, BATCH_FILE)), whole = intact(record, 'batch-open') && RUN_ID.test(record.runId) && Array.isArray(record.tickets) && record.tickets.every(ticket => TICKET_ID.test(ticket.id));
-    const unclosed = after => !exists(join(instance, AFTER_FILE)) || after?.stage === 'batch-closing';
+    const readText = path => { try { return readFileSync(path, 'utf8'); } catch { return null; } }, seen = readText(join(instance, BATCH_FILE));
+    let record = null; try { record = JSON.parse(seen); } catch { /* judged as not whole */ }
+    const whole = intact(record, 'batch-open') && RUN_ID.test(record.runId) && Array.isArray(record.tickets) && record.tickets.every(ticket => TICKET_ID.test(ticket.id));
+    const unclosed = after => !after || after.stage === 'batch-closing';
     // Read before the lock and the claim, so that an after that starts meanwhile is seen below.
     let left = null, unread = false;
     if (whole && unclosed(readJSON(join(instance, AFTER_FILE)))) {
@@ -57,15 +61,17 @@ export function abortBatch({ teamRoot, instanceRoot, notClosed, testOnlyBase }) 
       }
     }
     const held = readLease({ productRoot }), boundary = readBoundary(instance);
+    // Reading the work tree takes time: what is ended below is the batch that was read above, or nothing.
+    need(readText(join(instance, BATCH_FILE)) === seen, `${BATCH_FILE} changed while abort read the product work tree. Nothing was changed. Run abort again`);
     const ours = held.status === 'held' && held.lease.teamRoot === instance, open = boundary ? stateOf(boundary) !== 'closed' : false;
     // Neither a command of this team nor an after of this batch that still runs loses its lock or its records under it.
     need(!(ours && commandRunning(held.lease)), `A command of this team holds the lock on the product repository and is still running (process ${held.lease?.commandPid}): wait for it to end, or stop it, then run abort again. If process ${held.lease?.commandPid} is not a command of the kit (its id was given to another program), release the lock with: node kit/scripts/lease-router-worker.mjs release --product-root <product-root> --lease ${held.lease?.digest}`);
     const closed = readJSON(join(instance, AFTER_FILE));
     need(!(closed?.stage === 'batch-closing' && alive(closed.pid)), `An after of this batch is still running (process ${plain(closed?.pid)}); it may be running the verification commands: wait for it to end, or stop it, then run abort again. If process ${plain(closed?.pid)} is not an after of this batch (its id was given to another program), remove ${AFTER_FILE}, which then holds only that claim, and run abort again`);
     need(notClosed === undefined || unclosed(closed), `--not-closed is for a batch after has not closed, and after closed this batch (${AFTER_FILE}). Nothing was changed. Run abort without it: rw-batch.mjs abort --instance <instance-root>`);
+    need(notClosed === undefined || whole, `${BATCH_FILE} is missing or was changed after the batch opened, so --not-closed could name no ticket's work. Nothing was changed. Run abort without it: rw-batch.mjs abort --instance <instance-root>`);
     const archived = finishArchived(instance, record, closed);
     if (archived) return archived;
-    need(notClosed === undefined || whole, `${BATCH_FILE} is missing or was changed after the batch opened, so --not-closed could name no ticket's work. Nothing was changed. Run abort without it: rw-batch.mjs abort --instance <instance-root>`);
     need(notClosed !== undefined || !left || !unclosed(closed), refusalOf(left, closed));
     const said = notClosed === undefined ? '' : leftInTree(left, unread), reason = said && ` (--not-closed: ${notClosed})`;
     const hooksMoved = typeof record?.hooks?.digest === 'string' && hooksOf(productRoot).digest !== record.hooks.digest ? `${HOOKS_MOVED}. ` : '';

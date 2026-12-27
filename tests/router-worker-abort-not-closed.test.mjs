@@ -1,7 +1,7 @@
 // abort on a batch no after closed: it never drops which ticket the work in the product tree belongs to.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileSync, readFileSync, existsSync, mkdirSync, readdirSync } from 'node:fs';
+import { chmodSync, writeFileSync, readFileSync, existsSync, mkdirSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { BATCH_FILE, AFTER_FILE, LAUNCH_FILE, PROGRESS_FILE } from '../src/router-worker/batch-files.mjs';
@@ -146,4 +146,27 @@ test('when Git cannot read the product work tree, abort refuses and names --not-
   assert.match(done.out.next, /saved nothing and did not touch the product work tree.*could not be read, so the work of its tickets is not named/);
   assert.equal(existsSync(join(f.root, BATCH_FILE)), false); assert.equal(text(f, 'src/app.js'), 'export const x = 2;\n');
   assert.match(f.ledger(), new RegExp(`BATCH ${open.runId} ABORTED by rw-batch\\.mjs abort.*--not-closed: ${REASON}`));
+});
+
+test('a batch record that changes while abort reads the product work tree is left alone, with its lock', async t => {
+  const f = live(t), open = await opened(f, [ticket('T-1', ['src/app.js'])]);
+  const first = f.read(BATCH_FILE), other = JSON.stringify({ ...JSON.parse(first), runId: 'rw-other' }), swap = join(f.root, 'swap.sh');
+  writeFileSync(join(f.root, 'next-batch.json'), other);
+  writeFileSync(swap, `#!/bin/sh\ncp "${join(f.root, 'next-batch.json')}" "${join(f.root, BATCH_FILE)}"\n`); chmodSync(swap, 0o755);
+  git(f.product, 'config', 'core.fsmonitor', swap);
+  for (const end of [abort, notClosed]) {
+    writeFileSync(join(f.root, BATCH_FILE), first);
+    const run = end(f);
+    assert.equal(run.status, 2); assert.match(run.reason, /changed while abort read the product work tree\. Nothing was changed/);
+    assert.equal(f.read(BATCH_FILE), other); assert.equal(readLease({ productRoot: f.product }).status, 'held');
+  }
+  assert.doesNotMatch(f.ledger(), new RegExp(`BATCH ${open.runId} ABORTED`));
+});
+
+test('a claim an after left unreadable counts as no after: abort refuses for the work in the tree and --not-closed ends the batch', async t => {
+  const f = live(t); await opened(f, [ticket('T-1', ['src/app.js'])], { 'src/app.js': 'export const x = 2;\n' });
+  writeFileSync(join(f.root, AFTER_FILE), '{"stage":"batch-clo');
+  const refused = abort(f);
+  assert.equal(refused.status, 2); assert.match(refused.reason, /T-1 \(src\/app\.js\)/);
+  assert.equal(notClosed(f).status, 0);
 });
