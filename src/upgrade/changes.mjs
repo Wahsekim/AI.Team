@@ -1,13 +1,16 @@
 import { createHash } from 'node:crypto';
-import { lstatSync, mkdirSync, readFileSync, readlinkSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { git, gitRun } from '../router-worker/lease.mjs';
 
-// Which uncommitted files of the instance the upgrade wrote. What the pin wrote is known only while it runs, so it is
-// recorded, by content, for the run that commits: { from, to, written: { <path>: { hash, mixed } } }.
-// `mixed`: the file held an uncommitted change of the team when the pin wrote it.
+// Which uncommitted files of the instance the upgrade wrote. That can be told only while the pin runs, so it is recorded
+// for the run that commits: { from, to, written: { <path>: <hash> }, team: [<path>], checked }.
+// `team`: the paths with an uncommitted change from before a pin, or from during one without the pin naming them.
+// `checked`: step 7 is passed.
 export const SCRATCH = '.rw-chain', REVIEW_FILE = 'kit-upgrade-review.md', ENGINE = '.claude/workflows/run-n-rounds.js';
 const RECORD = join(SCRATCH, 'upgrade.json'), STAGE_TIMEOUT_MS = 600000;
+// What pin-kit.sh and the scripts it runs print for a file they wrote.
+const NAMED = /^(?:DONE|UPDATED) - (.+?)(?:: .*)?$|^ignored: added \S+ to .*?(\.gitignore), /gm;
 const TICKED = /^- \[[xX]\] ((.+?) <- kit\/\S+ \([^)]*\))/gm;
 
 function hashOf(root, path) {
@@ -31,12 +34,20 @@ export function scratch(root) {
   mkdirSync(join(root, SCRATCH), { recursive: true });
   writeFileSync(join(root, SCRATCH, '.gitignore'), '*\n');
 }
-export function recordWritten(root, { from, to, before, after }) {
-  const kept = readRecord(root), earlier = kept?.from === from ? kept.written : {};
-  const written = [...after].filter(([path, hash]) => before.get(path) !== hash).map(([path, hash]) =>
-    [path, { hash, mixed: earlier[path] ? earlier[path].mixed || before.get(path) !== earlier[path].hash : before.has(path) }]);
-  scratch(root);
-  writeFileSync(join(root, RECORD), `${JSON.stringify({ from, to, written: { ...earlier, ...Object.fromEntries(written) } }, null, 2)}\n`);
+const writeRecord = (root, record) => { scratch(root); writeFileSync(join(root, RECORD), `${JSON.stringify(record, null, 2)}\n`); };
+export const dropRecord = root => rmSync(join(root, RECORD), { force: true });
+export function recordChecked(root, to) {
+  const record = readRecord(root);
+  if (record?.to === to) writeRecord(root, { ...record, checked: true });
+}
+// The pin names every file it writes except kit.lock and the engine copy, which docs/upgrade.md names.
+export const namedBy = out => new Set(['kit.lock', ENGINE, ...[...out.matchAll(NAMED)].map(([, file, ignore]) => file ?? ignore)]);
+export function recordWritten(root, { from, to, before, after, named }) {
+  const kept = readRecord(root), earlier = kept?.from === from ? kept : { written: {}, team: [] };
+  const theirs = [...before].filter(([path, hash]) => earlier.team.includes(path) || earlier.written[path] !== hash);
+  const during = [...after].filter(([path, hash]) => before.get(path) !== hash);
+  const team = [...theirs, ...during.filter(([path]) => !named.has(path))].map(([path]) => path).filter(path => path !== 'kit');
+  writeRecord(root, { from, to, written: { ...earlier.written, ...Object.fromEntries(during.filter(([path]) => named.has(path))) }, team: [...new Set(team)] });
 }
 
 const ticked = text => new Map([...(text ?? '').matchAll(TICKED)].map(([, item, file]) => [item, file]));
@@ -47,15 +58,15 @@ function portedNow(root) {
   return new Set([...ticked(now)].filter(([item]) => !before.has(item)).map(([, file]) => file));
 }
 
-// `open`: the instance's last commit still pins the earlier kit. After the commit only what it left out is the upgrade's.
+// `open`: the upgrade is not committed. Afterwards only what the commit left out is the upgrade's.
+// `mixed`: files the commit would take that hold a change of the team.
 export function toCommit(root, { to, open }) {
-  const changed = uncommitted(root), record = readRecord(root), written = record?.to === to ? record.written : {}, ported = open ? portedNow(root) : new Set();
-  const mixed = ([path, hash]) => written[path].mixed || written[path].hash !== hash;
-  const always = new Set(['kit', 'kit.lock', ...(open ? [ENGINE, REVIEW_FILE] : [])]);
-  const own = ([path, hash]) => always.has(path) || ported.has(path) || (Object.hasOwn(written, path) && (open || !mixed([path, hash])));
-  const files = [...changed].filter(own);
-  return { files: files.map(([path]) => path), others: [...changed].filter(entry => !own(entry)).map(([path]) => path),
-    mixed: files.filter(([path, hash]) => !always.has(path) && !ported.has(path) && mixed([path, hash])).map(([path]) => path) };
+  const changed = uncommitted(root), record = readRecord(root), { written, team } = record?.to === to ? record : { written: {}, team: [] };
+  const ported = open ? portedNow(root).add(REVIEW_FILE) : new Set();
+  const foreign = ([path, hash]) => path !== 'kit' && (team.includes(path) || (!ported.has(path) && written[path] !== hash));
+  const own = entry => ['kit', 'kit.lock'].includes(entry[0]) || ported.has(entry[0]) || (Object.hasOwn(written, entry[0]) && (open || !foreign(entry)));
+  const files = [...changed].filter(own), paths = entries => entries.map(([path]) => path);
+  return { files: paths(files), others: paths([...changed].filter(entry => !own(entry))), mixed: paths(files.filter(foreign)) };
 }
 
 // `commit -- <paths>` leaves out what the team had staged before. Returns the reason of a failure, or null.

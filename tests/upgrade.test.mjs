@@ -153,6 +153,127 @@ test('a pin that fails stops the run with its reason, and a file the team had ch
   assert.match(f.read('kit.lock'), new RegExp(f.old)); assert.equal(head(f.kit), next)
   write(f.root, { [path]: JSON.stringify({ ...settings, permissions: {}, model: 'inherit' }, null, 2) + '\n' })
   const mixed = f.up(next, '--commit')
-  assert.equal(mixed.code, 2, mixed.out); assert.match(mixed.out, /^STOPPED - step 8.*\.claude\/settings\.json/m); assert.match(mixed.out, /^ *git -C .* add -- .*\.claude\/settings\.json/m)
+  assert.equal(mixed.code, 2, mixed.out); assert.match(mixed.out, /^STOPPED - step 8.*\.claude\/settings\.json/m); assert.match(mixed.out, /^ *git -C .* --literal-pathspecs add -- .*\.claude\/settings\.json/m)
   assert.equal(git(f.root, 'rev-list', '--count', 'HEAD').trim(), '1'); assert.equal(git(f.root, 'diff', '--cached', '--name-only'), '')
+})
+
+const BOUNDARY = { 'scripts/lib/new-boundary-file.txt': 'x\n' }, REVIEW = 'kit-upgrade-review.md'
+const commits = f => Number(git(f.root, 'rev-list', '--count', 'HEAD').trim())
+const committed = f => git(f.root, 'show', '--name-only', '--format=', 'HEAD').split('\n').filter(Boolean).sort()
+const tick = (f, note) => write(f.root, { [REVIEW]: f.read(REVIEW).replace(/^- \[ \] (.*)$/gm, `- [x] $1 ${note}`) })
+const seedChange = f => added(f.upstream, 'charter.template.md', '\nA new rule.\n')
+const stopped = ({ code, out }, step, pattern) => { assert.equal(code, 2, out); assert.match(out, new RegExp(`^STOPPED - step ${step}`, 'm')); assert.match(out, pattern) }
+const unstaged = f => { assert.equal(commits(f), 1); assert.equal(git(f.root, 'diff', '--cached', '--name-only'), '') }
+
+test('a kit/ that was set by hand to a commit older than the pin is refused, also when that is the commit asked for', t => {
+  const f = deployed(t), next = merged(f.upstream, 71, { 'docs/new-note.md': 'note\n' }), made = f.up(next, '--commit')
+  assert.equal(made.code, 0, made.out)
+  git(f.kit, 'checkout', '-q', f.old)
+  stopped(f.up(f.old), 3, new RegExp(`pinned to ${next.slice(0, 7)}, which already holds ${f.old.slice(0, 7)}`))
+  assert.match(f.read('kit.lock'), new RegExp(next))
+})
+
+test('a kit/ that was set by hand to a commit beside the pin is refused', t => {
+  const f = deployed(t), next = merged(f.upstream, 72, { 'docs/new-note.md': 'note\n' }), made = f.up(next, '--commit')
+  assert.equal(made.code, 0, made.out)
+  git(f.upstream, 'checkout', '-q', '-b', 'beside', f.old); write(f.upstream, { 'docs/beside.md': 'x\n' }); git(f.upstream, 'add', '-A'); git(f.upstream, 'commit', '-q', '-m', 'beside')
+  const beside = head(f.upstream); git(f.kit, 'fetch', '-q'); git(f.kit, 'checkout', '-q', beside)
+  stopped(f.up(beside), 3, /no fast-forward from the pin/)
+  assert.match(f.read('kit.lock'), new RegExp(next))
+})
+
+test('--commit takes a file that was ported after the pin, and stops at one the team had changed before it', t => {
+  const f = deployed(t), next = merged(f.upstream, 73, seedChange(f))
+  stopped(f.up(next, '--commit'), 5, /1 open/)
+  tick(f, 'ported'); appendFileSync(join(f.root, 'charter.md'), '\nA new rule.\n')
+  const done = f.up(next, '--commit'); assert.equal(done.code, 0, done.out)
+  assert.deepEqual(committed(f), ['.gitignore', 'charter.md', 'kit', REVIEW, 'kit.lock'].sort())
+
+  const g = deployed(t), later = merged(g.upstream, 74, seedChange(g))
+  appendFileSync(join(g.root, 'charter.md'), '\nAn edit of the team.\n')
+  stopped(g.up(later, '--commit'), 5, /1 open/); tick(g, 'declined')
+  const refused = g.up(later, '--commit')
+  stopped(refused, 8, /charter\.md holds a change of the team/); assert.match(refused.out, /^ *git -C .* --literal-pathspecs add -- .*charter\.md/m); unstaged(g)
+})
+
+test('--commit stops at a review record the team had edited before the pin', t => {
+  const f = deployed(t)
+  write(f.root, { [REVIEW]: '# Kit upgrade review\n\n' }); git(f.root, 'add', REVIEW); git(f.root, 'commit', '-q', '--amend', '--no-edit')
+  appendFileSync(join(f.root, REVIEW), 'A note of the team.\n')
+  const next = merged(f.upstream, 75, seedChange(f))
+  stopped(f.up(next, '--commit'), 5, /1 open/); tick(f, 'declined')
+  stopped(f.up(next, '--commit'), 8, /kit-upgrade-review\.md holds a change of the team/); unstaged(f)
+})
+
+// The new kit's pin saves files of the team while it runs, as somebody at work would.
+const savedDuringPin = (f, saves) => { const pin = 'scripts/pin-kit.sh', at = 'TMP="$ROOT/kit.lock.pin-tmp.$$"', text = readFileSync(join(f.upstream, pin), 'utf8'); assert.ok(text.includes(at)); return { [pin]: text.replace(at, () => `${saves}\n${at}`) } }
+
+test('files somebody saved during the pin, one that was there and a new one, are listed and not committed', t => {
+  const f = deployed(t), next = merged(f.upstream, 76, savedDuringPin(f, 'echo saved >> "$ROOT/notes.md"; echo saved > "$ROOT/idea.md"'))
+  const { code, out } = f.up(next, '--commit')
+  assert.equal(code, 0, out); assert.match(out, /not part of the upgrade.*idea\.md, notes\.md|not part of the upgrade.*notes\.md, idea\.md/)
+  assert.deepEqual(committed(f), ['.gitignore', 'kit', 'kit.lock'].sort()); assert.deepEqual(f.status(), [' M notes.md', '?? idea.md'])
+})
+
+test('a team file saved during the pin whose review entry was declined stops --commit', t => {
+  const f = deployed(t), next = merged(f.upstream, 77, { ...seedChange(f), ...savedDuringPin(f, 'echo saved >> "$ROOT/charter.md"') })
+  stopped(f.up(next, '--commit'), 5, /1 open/); tick(f, 'declined')
+  stopped(f.up(next, '--commit'), 8, /charter\.md holds a change of the team/); unstaged(f)
+})
+
+test('--commit takes every file the pin says it wrote', t => {
+  const f = deployed(t), settings = JSON.parse(f.read('.claude/settings.json'))
+  rmSync(join(f.root, '.ignore')); rmSync(join(f.root, 'profiles/external-reviewer.json')); write(f.root, { '.claude/settings.json': JSON.stringify({ ...settings, permissions: {} }, null, 2) + '\n' })
+  git(f.root, 'add', '-A'); git(f.root, 'commit', '-q', '--amend', '--no-edit')
+  const next = merged(f.upstream, 78, added(f.upstream, PROTOCOL, '\nA new sentence.\n')), { code, out } = f.up(next, '--commit')
+  write(f.root, { 'smoke/run-1.json': JSON.stringify({ evidence: { passed: true, date: '2026-01-02', runtimeVersion: '9.9.9', kitCommit: next } }) })
+  const done = code === 0 ? { code, out } : f.up(next, '--commit'); assert.equal(done.code, 0, done.out)
+  assert.deepEqual(committed(f), ['.claude/settings.json', '.gitignore', '.ignore', COPY, 'kit', 'kit.lock', 'profiles/external-reviewer.json'].sort())
+})
+
+for (const paths of [['kit.lock'], ['kit.lock', 'kit']]) test(`a commit by hand of ${paths.join(' and ')} after the smoke stop does not pass step 7, and the upgrade ends once the smoke is there`, t => {
+  const f = deployed(t), next = merged(f.upstream, 79, BOUNDARY)
+  stopped(f.up(next), 7, /the smoke is needed/)
+  git(f.root, '-c', 'advice.addEmbeddedRepo=false', 'add', ...paths); git(f.root, 'commit', '-q', '-m', 'by hand', '--', ...paths)
+  stopped(f.up(next, '--commit'), 7, /the smoke is needed/)
+  write(f.root, { 'smoke/run-1.json': JSON.stringify({ evidence: { passed: true, date: '2026-01-02', runtimeVersion: '9.9.9', kitCommit: next } }) })
+  const done = f.up(next, '--commit'); assert.equal(done.code, 0, done.out)
+  assert.deepEqual(committed(f), ['.gitignore', ...(paths.includes('kit') ? [] : ['kit'])]); assert.match(done.out, new RegExp(`${f.old.slice(0, 7)} -> ${next.slice(0, 7)}.*#79$`, 'm'))
+  rmSync(join(f.root, 'smoke'), { recursive: true })
+  const again = f.up(next); assert.equal(again.code, 0, again.out); assert.match(again.out, /nothing left/)
+})
+
+test('an upgrade committed with the printed commands is not asked for a smoke again', t => {
+  const f = deployed(t), next = merged(f.upstream, 80, BOUNDARY), evidence = { 'smoke/run-1.json': JSON.stringify({ evidence: { passed: true, date: '2026-01-02', runtimeVersion: '9.9.9', kitCommit: next } }) }
+  write(f.root, evidence)
+  const ready = f.up(next); assert.equal(ready.code, 0, ready.out)
+  for (const command of ready.out.split('\n').filter(line => /^ *git -C /.test(line))) assert.equal(spawnSync('sh', ['-c', command]).status, 0)
+  rmSync(join(f.root, 'smoke'), { recursive: true })
+  const again = f.up(next); assert.equal(again.code, 0, again.out); assert.match(again.out, /nothing left/)
+})
+
+test('a smoke plan the command made and the PM edited is kept', t => {
+  const f = deployed(t), next = merged(f.upstream, 81, BOUNDARY), plan = 'SMOKE-BATCH.json'
+  write(f.root, { 'batches/run-0/batch.json': JSON.stringify({ runId: 'run-0', openedAt: '2026-01-01T00:00:00.000Z', sensitivePaths: ['src/app.js'], tickets: [] }) })
+  stopped(f.up(next), 7, /1\. node kit\/scripts\/rw-batch\.mjs before/)
+  const edited = JSON.stringify({ ...JSON.parse(f.read(plan)), sensitivePaths: ['src/other.js'] }); write(f.root, { [plan]: edited })
+  const kept = f.up(next); stopped(kept, 7, /the smoke is needed/); assert.equal(f.read(plan), edited)
+  const log = /(\S+step-7-smoke-plan\.out)/.exec(kept.out)?.[1]; assert.ok(log, kept.out); assert.match(readFileSync(log, 'utf8'), /rw-batch\.mjs before SMOKE-BATCH\.json/)
+})
+
+test('a smoke plan that was there before the upgrade is kept', t => {
+  const g = deployed(t), later = merged(g.upstream, 82, BOUNDARY), plan = 'SMOKE-BATCH.json'; write(g.root, { [plan]: '{"tickets":[]}\n' })
+  const own = g.up(later); stopped(own, 7, /SMOKE-BATCH\.json/); assert.match(own.out, /smoke\.md, "The steps"/); assert.equal(g.read(plan), '{"tickets":[]}\n')
+})
+
+test('a file name with a wildcard takes no other file, by the printed commands and by --commit', t => {
+  for (const flags of [[], ['--commit']]) {
+    const f = deployed(t)
+    write(f.root, { 'agents/a*b.md': 'team\n', 'agents/axb.md': 'team\n' }); git(f.root, 'add', 'agents'); git(f.root, 'commit', '-q', '--amend', '--no-edit')
+    const next = merged(f.upstream, 83, { 'agents/a*b.template.md': 'seed\n' })
+    stopped(f.up(next), 5, /1 open/); tick(f, 'ported'); write(f.root, { 'agents/a*b.md': 'ported\n', 'agents/axb.md': 'an edit of the team\n' })
+    const { code, out } = f.up(next, ...flags); assert.equal(code, 0, out)
+    if (!flags.length) for (const command of out.split('\n').filter(line => /^ *git -C /.test(line))) { const done = spawnSync('sh', ['-c', command], { encoding: 'utf8' }); assert.equal(done.status, 0, done.stderr) }
+    assert.deepEqual(committed(f), ['.gitignore', 'agents/a*b.md', 'kit', REVIEW, 'kit.lock'].sort()); assert.deepEqual(f.status(), [' M agents/axb.md'])
+  }
 })

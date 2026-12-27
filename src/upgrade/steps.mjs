@@ -1,14 +1,15 @@
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { AFTER_FILE, BATCH_FILE, PROGRESS_FILE, MODE_FILE, exists, readJSON } from '../router-worker/batch-files.mjs';
 import { shellWord } from '../router-worker/batch-limits.mjs';
 import { commandRunning, git, gitRun, isRepositoryRoot, readLease } from '../router-worker/lease.mjs';
-import { ENGINE, REVIEW_FILE, SCRATCH, commitFiles, readRecord, recordWritten, scratch, toCommit, uncommitted } from './changes.mjs';
+import { ENGINE, REVIEW_FILE, SCRATCH, commitFiles, dropRecord, namedBy, readRecord, recordChecked, recordWritten, scratch, toCommit, uncommitted } from './changes.mjs';
 import { Stop, cut, lastLine, linesOf, some } from './kit-scripts.mjs';
 
 // The steps of docs/upgrade.md, by its numbers. `team`: { root, kit, wanted, commit, say, result, run }.
 const COMMIT = /^[0-9a-f]{40}$/, FAILS_SHOWN = 5, FETCH_TIMEOUT_MS = 600000;
 const START_CHECKS = ['kit-clean', 'kit-pin', 'kit-shadow'], LOCK_CHECKS = ['kit-layout', 'kit-lock'];
+const SMOKE_FILE = 'SMOKE-BATCH.json', SMOKE_PLAN = 'step-7-smoke-plan';
 const NOT_FORWARD = 'This is a fast-forward because nothing under kit/ is ever written by the deployment. If it is refused, something wrote into kit/; move that content to the instance root and restore the kit before continuing';
 
 const short = commit => COMMIT.test(commit) ? commit.slice(0, 7) : commit;
@@ -63,32 +64,44 @@ function fetched(team) {
   return target;
 }
 
+// The kit commit the team comes from. The pin replaces kit.lock, so it is read in the instance's last commit, but a commit
+// made before step 7 was passed does not end the upgrade: until then its record counts.
+function originOf(team, target) {
+  const { root } = team, record = readRecord(root), last = pinOf(git(root, 'show', 'HEAD:./kit.lock'));
+  return record?.to === target && !(record.checked && last === target) ? record.from : last ?? record?.from ?? pinned(team);
+}
+
 export function moveKit(team, found) {
   const { kit, result } = team, target = found ?? fetched(team), head = headOf(kit);
-  if (head === target) { result(`already at ${short(target)}`); return target; }
   const holds = (newer, older) => gitRun(kit, ['merge-base', '--is-ancestor', older, newer]).status === 0;
-  if (holds(head, target)) throw new Stop(`kit/ is at ${short(head)}, which already holds ${short(target)}`, 'give a later commit; this command does not go back');
-  if (!holds(target, head)) throw new Stop(`${short(target)} is no fast-forward from ${short(head)}`, NOT_FORWARD);
+  if (head !== target && holds(head, target)) throw new Stop(`kit/ is at ${short(head)}, which already holds ${short(target)}`, 'give a later commit; this command does not go back');
+  if (head !== target && !holds(target, head)) throw new Stop(`${short(target)} is no fast-forward from ${short(head)}`, NOT_FORWARD);
+  // kit/ can have been moved by hand, so where it stands does not show what the team is pinned to.
+  for (const pin of [originOf(team, target), pinned(team)].filter(commit => COMMIT.test(commit))) if (!holds(target, pin)) throw new Stop(holds(pin, target)
+    ? `the team is pinned to ${short(pin)}, which already holds ${short(target)}` : `${short(target)} is no fast-forward from the pin ${short(pin)}`, `put kit/ back with git -C kit checkout ${pin}, then give a later commit; this command does not go back`);
+  if (head === target) { result(`already at ${short(target)}`); return target; }
   const moved = gitRun(kit, ['merge', '-q', '--ff-only', target]);
   if (moved.status !== 0 || headOf(kit) !== target) throw new Stop(`git merge --ff-only failed in kit/: ${lastLine(moved.stderr || moved.error?.message)}`, NOT_FORWARD);
   result(`moved from ${short(head)} to ${short(target)}`);
   return target;
 }
 
-// Returns the kit commit the team comes from. The pin replaces kit.lock, so it is read in the instance's last commit.
+// Returns the kit commit the team comes from.
 export function recordPin(team, target) {
   const { root, kit, run, say, result } = team, engine = textOf(join(root, ENGINE));
-  const from = pinOf(git(root, 'show', 'HEAD:./kit.lock')) ?? readRecord(root)?.from ?? pinned(team);
-  if (pinned(team) === target && engine !== null && engine === textOf(join(kit, ENGINE))) { result(`already recorded for ${short(target)}`); return from; }
-  const pin = (name, ...flags) => {
-    const done = run(name, 'bash', join(kit, 'scripts/pin-kit.sh'), ...flags, root);
-    if (done.code !== 0) throw new Stop(failsOf('pin-kit.sh', done), 'fix the cause', done.log);
-    return done;
-  };
-  pin('step-4-dry-run', '--dry-run');
-  const before = uncommitted(root);
+  const from = originOf(team, target);
+  if (pinned(team) === target && engine !== null && engine === textOf(join(kit, ENGINE))) {
+    // A pin made by hand: what was changed before it is not known, so every change counts as the team's.
+    if (from !== target && readRecord(root)?.to !== target) { const now = uncommitted(root); recordWritten(root, { from, to: target, before: now, after: now, named: new Set() }); }
+    result(`already recorded for ${short(target)}`); return from;
+  }
+  const pin = (name, ...flags) => run(name, 'bash', join(kit, 'scripts/pin-kit.sh'), ...flags, root);
+  const checked = done => { if (done.code !== 0) throw new Stop(failsOf('pin-kit.sh', done), 'fix the cause', done.log); };
+  checked(pin('step-4-dry-run', '--dry-run'));
+  const before = uncommitted(root), done = pin('step-4-pin');
   // Also after a pin that failed part-way: what it wrote is in the instance.
-  let done; try { done = pin('step-4-pin'); } finally { recordWritten(root, { from, to: target, before, after: uncommitted(root) }); }
+  recordWritten(root, { from, to: target, before, after: uncommitted(root), named: namedBy(done.out) });
+  checked(done);
   const count = /^NOTE - team files with a changed seed: (\d+ updated, \d+ to review)/m.exec(done.out)?.[1];
   result(`recorded ${short(target)}${count ? `; team files with a changed seed: ${count}` : ''} (${done.log})`);
   for (const line of linesOf('WARN', done.out).slice(0, FAILS_SHOWN)) say(`  ${line}`);
@@ -118,13 +131,24 @@ function boundaryTouched({ kit, run }, from, target) {
   return code !== 0 || gitRun(kit, ['diff', '--quiet', from, target, '--', ...JSON.parse(out)]).status !== 0;
 }
 
+// The kept output of the rw-smoke.mjs plan that made this plan: its note's path carries the time.
+function logOfPlan(root) {
+  const kept = join(root, SCRATCH, 'upgrade'), note = readJSON(join(root, SMOKE_FILE))?.tickets?.[0]?.paths?.[0];
+  const logs = note && exists(kept) ? readdirSync(kept).map(run => join(kept, run, `${SMOKE_PLAN}.out`)) : [];
+  return logs.find(log => readJSON(log)?.path === note) ?? null;
+}
+
 export function needSmoke(team, { from, target, checked }) {
   const { root, kit, run, result } = team, [, word, text] = /^(PASS|WARN) - rw-smoke: (.*)$/m.exec(checked) ?? [];
   if (!word) return result('not needed: no live Router/Worker team');
   if (word === 'PASS') return result(cut(text));
   if (from === target) return result(cut(`not asked again: this upgrade is committed. The validator warns: ${text}`));
   if (!boundaryTouched(team, from, target)) return result(cut(`not needed: nothing of the runtime boundary changed since ${short(from)}. The validator warns: ${text}`));
-  const plan = run('step-7-smoke-plan', process.execPath, join(kit, 'scripts/rw-smoke.mjs'), 'plan', '--instance', root);
+  if (exists(join(root, SMOKE_FILE))) {
+    const log = logOfPlan(root);
+    throw new Stop(`the smoke is needed: ${cut(text)}`, [`its plan is there and is kept: ${join(root, SMOKE_FILE)}`, log ? `take the steps listed in ${log}` : 'take the steps rw-smoke.mjs plan printed for it (kit/docs/design/router-worker/smoke.md, "The steps")', 'when it is left from an earlier smoke, remove it and run this command again'], log);
+  }
+  const plan = run(SMOKE_PLAN, process.execPath, join(kit, 'scripts/rw-smoke.mjs'), 'plan', '--instance', root);
   if (plan.code !== 0) {
     let reasons = lastLine(plan.err); try { reasons = JSON.parse(plan.err).errors.map(error => error.reason).join('; '); } catch { /* not a refusal of the plan */ }
     throw new Stop(`the smoke is needed: ${cut(text)}`, [`rw-smoke.mjs plan refuses: ${reasons}`, 'or plan it by hand with node kit/scripts/rw-smoke.mjs plan --instance . and take the steps it prints'], plan.log);
@@ -141,18 +165,20 @@ function usageLine(kit, from, target) {
 
 export function finish({ root, kit, commit, say, result }, { from, target }) {
   const { files, others, mixed } = toCommit(root, { to: target, open: from !== target });
-  if (!files.length) return result(`nothing left: the instance runs kit ${short(target)} and its commit is made`);
+  recordChecked(root, target);
+  if (!files.length) { dropRecord(root); return result(`nothing left: the instance runs kit ${short(target)} and its commit is made`); }
   const message = `chore: upgrade the kit to ${short(target)}`, paths = files.map(shellWord).join(' ');
-  const commands = [`git -C ${shellWord(root)} add -- ${paths}`, `git -C ${shellWord(root)} commit -m ${shellWord(message)} -- ${paths}`];
+  const commands = [`git -C ${shellWord(root)} --literal-pathspecs add -- ${paths}`, `git -C ${shellWord(root)} --literal-pathspecs commit -m ${shellWord(message)} -- ${paths}`];
   if (others.length) {
     const list = join(root, SCRATCH, 'upgrade-other-changes.txt'); scratch(root); writeFileSync(list, `${others.join('\n')}\n`);
     say(`  Changes that are not part of the upgrade, left as they are: ${some(others)} (${list})`);
   }
-  const both = `${some(mixed)} ${mixed.length === 1 ? 'holds' : 'hold'} a change of the team beside what the pin wrote`;
+  const both = `${some(mixed)} ${mixed.length === 1 ? 'holds' : 'hold'} a change of the team that is not the upgrade's`;
   if (commit) {
     if (mixed.length) throw new Stop(both, ['commit the change of the team first, or both together with', ...commands]);
     const failed = commitFiles(root, files, message);
     if (failed) throw new Stop(failed, 'fix the cause');
+    dropRecord(root);
     result(`made ${short(headOf(root))}, ${files.length} path(s), not pushed`);
   } else {
     result('ready; make the one commit with');

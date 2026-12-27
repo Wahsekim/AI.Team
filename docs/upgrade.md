@@ -12,7 +12,10 @@ One command runs steps 2 to 8 in order:
 node kit/scripts/upgrade.mjs <reviewed-commit> --instance .
 ```
 
-It checks step 1 and refuses while a batch or an engine run is open. It stops
+The first upgrade to a kit that has this command is made by hand, with the
+steps below. The command checks step 1. It refuses while a batch is open or a
+run holds the lease of the product. It does not see an engine run that holds no
+product lease, such as one of a team that is not Router/Worker. It stops
 at the first step that needs someone, says what to do next and prints the
 command to run again. A run after a stop skips what is done. It ends with the
 `git add` and `git commit` commands of step 8. With `--commit` it makes that
