@@ -74,7 +74,7 @@ export async function walk({ o, read, steps, commands, passes, enter, gathers = 
         if (step.stop === FROM_OUTPUT && !ran.code) ran = { ...ran, ...foundIn(ran.out, s) };
         const verdict = s.reviews[step.reviewer]?.verdict;
         stop = pending(step, s, ran) ?? (ran.code && verdict && verdict.digest !== judged ? reviewStop(s, step.reviewer, o) : null);
-        if (!stop && ran.code && !step.soft(s, ran.code)) return failed(ran.words.join('\n') || `${step.name} ended with exit ${ran.code} and said nothing`, ran.code);
+        if (!stop && ran.code && !step.soft(s, ran.code)) return failed(ran.words.join('\n') || step.unexplained(s) || `${step.name} ended with exit ${ran.code} and said nothing`, ran.code);
         if (step.reviewer) made.add(step.reviewer);
       }
     }

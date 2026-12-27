@@ -8,7 +8,7 @@ const line = (root, command, ...words) => `  ${typed(['rw-batch.mjs', command, .
 const readIt = { past: ['close', 'finish'], resolve: false, may: ({ record }) => [`read the record: ${record}`] };
 const WAYS = Object.freeze({
   finding: readIt, limit: readIt, stuck: readIt,
-  'all-held': { past: ['close'], resolve: false, may: ({ record }) => [`read the record: ${record}`, 'every commit is held: close can still attest and reconcile, then: abort, left, settle'] },
+  'all-held': { past: ['close'], resolve: false, may: ({ record }) => [`read the record: ${record}`, 'every commit is held: close can still attest and reconcile, then: abort, settle'] },
   refused: { past: [], resolve: false, may: () => ['the report was refused: close makes the next brief, with the reasons'] },
   'not-obtained': { past: ['finish'], resolve: true, may: () => ['nothing to contest: two attempts gave no report the kit accepts. resolve will hold its tickets'] },
   'high-finding': { past: ['finish'], resolve: true, may: ({ reviewer, root }) => [
@@ -20,8 +20,8 @@ const WAYS = Object.freeze({
   'no-verdict': { past: [], resolve: false, may: ({ reviewer, root }) => ['no verdict yet: dispatch its brief unless you have (close prints the prompt again), and give the agent\'s id. If no answer came, this, then close, which makes the next brief:',
     `${line(root, 'review', '--reviewer', reviewer)} --no-answer "<reason>"`] },
   held: { past: ['finish'], resolve: false, may: ({ record }) => [`the work of each held ticket is in its patch. Read the record: ${record}`, 'going on commits what is left'] },
-  'none-left': { past: [], resolve: false, may: ({ root }) => [
-    'no commit is left, so commit is not run. Archive the batch:', line(root, 'abort'), 'then left, then finish again: it measures and settles'] },
+  'none-left': { past: ['finish'], resolve: false, may: ({ record }) => [`no commit is left, so commit is not run. Read the record: ${record}`,
+    'going on runs abort, which archives the batch and saves the work each ticket left, then measures and settles'] },
   unfinished: { past: ['finish'], resolve: false, may: () => ['a batch is settled once. If one of these still runs for this batch, wait, then finish again without --past',
     'if each ended without a result, or belongs to other work, go on'] },
   review: { past: ['finish'], resolve: false, may: ({ record }) => [`the settlement undoes nothing. Read its findings and limits: ${record}`] },

@@ -5,8 +5,9 @@ import { instanceOf } from './roots.mjs';
 import { git, acquireLease, releaseLease } from './lease.mjs';
 import { readBoundary, stateOf } from './write-boundary.mjs';
 import { BATCH_FILE, AFTER_FILE, ARCHIVE, RUN_ID, TICKET_ID, plain } from './batch-files.mjs';
-import { Refusal, intact, LEFT_COMMAND } from './batch-record.mjs';
+import { Refusal, intact, settles, LEFT_COMMAND } from './batch-record.mjs';
 import { setAside, heldAt, savedWhole, productState, attributable, resolving, BY_HAND } from './review-resolve.mjs';
+import { changedPaths } from './product-state.mjs';
 import { resumePlan } from './batch-resume.mjs';
 import { committedIn, earlierRuns } from './earlier-runs.mjs';
 import { ticketsOf } from './batch-archive.mjs';
@@ -46,6 +47,9 @@ function archivesOf(instance) {
   return ids.map(id => ({ id, batch: readJSON(join(instance, ARCHIVE, id, 'batch.json')) }));
 }
 
+const undated = ({ batch }) => typeof batch?.openedAt !== 'string' || !/^\d{4}-\d{2}-\d{2}T/.test(batch.openedAt) || Number.isNaN(Date.parse(batch.openedAt));
+const newestOf = all => [...all].sort((a, b) => a.batch.openedAt.localeCompare(b.batch.openedAt) || a.id.localeCompare(b.id)).at(-1);
+
 // The archived batch named, or the newest by its opening.
 function archivedBatch(all, runId) {
   if (runId !== undefined) {
@@ -53,9 +57,9 @@ function archivedBatch(all, runId) {
     need(typeof runId === 'string' && RUN_ID.test(runId) && named, `No batch ${plain(String(runId))} is archived in ${ARCHIVE}/`);
     return named;
   }
-  const unread = all.filter(({ batch }) => typeof batch?.openedAt !== 'string');
+  const unread = all.filter(undated);
   need(!unread.length, `The batch record of ${plain(unread[0]?.id)} cannot be read, so which batch is the newest is not known; name the batch with --run <run id>`);
-  const newest = [...all].sort((a, b) => a.batch.openedAt.localeCompare(b.batch.openedAt) || a.id.localeCompare(b.id)).at(-1);
+  const newest = newestOf(all);
   need(newest, `No batch is archived in ${ARCHIVE}/`);
   return newest;
 }
@@ -76,6 +80,36 @@ function escalatedLines({ instance, tickets, records }) {
   if (!tickets.length) return [];
   try { return blockedTickets({ instance, tickets, archived: ticketsOf(records), records }).map(entry => `${entry.ticket} has an open escalation ${plain(entry.escalation)}: before will refuse it until the owner acknowledges at a terminal`); }
   catch (error) { return [`Whether an open escalation blocks these tickets could not be read: ${plain(error?.message ?? error)}`]; }
+}
+
+// The tickets of an archived batch the kit did not commit, each with the paths that are its work. What after set aside is the
+// ticket's too, should the PM have applied its patch back.
+const asideOf = after => new Map((Array.isArray(after.setAside) ? after.setAside : []).filter(entry => entry?.state === 'patch').map(entry => [entry.ticket, entry]));
+function uncommitted({ instance, id, batch, after }) {
+  const committed = committedIn(instance, id), byAfter = asideOf(after);
+  return batch.tickets.filter(ticket => TICKET_ID.test(ticket?.id ?? '') && !committed.has(ticket.id))
+    .map(ticket => ({ ticket, recorded: [...(after.tickets.find(entry => entry?.id === ticket.id)?.changedPaths ?? []), ...(byAfter.get(ticket.id)?.paths ?? [])] }));
+}
+
+// The records before and after sealed for an archived batch, or null: without them left refuses it.
+export function tracedArchive(instance, id) {
+  const [batch, after] = ['batch.json', 'after.json'].map(name => readJSON(join(instance, ARCHIVE, id, name)));
+  return attributable(batch, after) ? { batch, after } : null;
+}
+
+// Whether an aborted batch was settled after its abort archived it. No command then runs left on its own: the PM may have brought back what is in the tree.
+export function settledSince(instance, id) {
+  const [settlement, abandoned] = ['settlement.json', 'abandoned.json'].map(name => readJSON(join(instance, ARCHIVE, id, name)));
+  return settles(settlement, id) && (settlement.settledAt ?? settlement.markedAt) > abandoned?.archivedAt;
+}
+
+// The tickets whose work is still in the product work tree, when `runId`, or any when none is named, is the newest archive and an aborted batch.
+// An archive that cannot be read is passed over: only `left` with no run id needs to know that none is newer. Reads only.
+export function unsavedIn({ instance, productRoot, runId }) {
+  const newest = newestOf(archivesOf(instance).filter(entry => !undated(entry)))?.id, records = newest && tracedArchive(instance, newest);
+  if (!records || (runId !== undefined && runId !== newest) || !intact(readJSON(join(instance, ARCHIVE, newest, 'abandoned.json')), 'batch-archived-without-commit')) return { runId: newest, tickets: [] };
+  const changed = changedPaths(productRoot);
+  return { runId: newest, tickets: uncommitted({ instance, id: newest, ...records }).filter(({ recorded }) => changed.some(path => recorded.includes(path))).map(({ ticket }) => ticket.id) };
 }
 
 export function saveLeftWork({ teamRoot, instanceRoot, runId }) {
@@ -102,15 +136,12 @@ export function saveLeftWork({ teamRoot, instanceRoot, runId }) {
     const { head, changed, problem } = productState(productRoot, taken);
     need(!problem, problem);
 
-    const committed = committedIn(instance, id);
     const removed = resolution?.removed, resolved = new Set((Array.isArray(removed) ? removed : []).map(entry => entry?.ticket)), abandoned = at('abandoned.json');
-    const byAfter = new Map((Array.isArray(after.setAside) ? after.setAside : []).filter(entry => entry?.state === 'patch').map(entry => [entry.ticket, entry]));
+    const byAfter = asideOf(after);
     // abort saved these and could not take all of them out: each patch already holds the whole of its ticket's work.
     const partial = new Map((intact(abandoned, 'batch-archived-without-commit') && Array.isArray(abandoned.held) ? abandoned.held : [])
       .filter(entry => entry?.state === 'in-tree' && typeof entry.patch === 'string' && entry.patch === heldAt(entry.patch.split('/')[2], entry.ticket) && exists(join(instance, entry.patch))).map(entry => [entry.ticket, entry.patch]));
-    const tickets = batch.tickets.filter(ticket => TICKET_ID.test(ticket?.id ?? '') && !committed.has(ticket.id))
-      // What after set aside is the ticket's too, should the PM have applied its patch back.
-      .map(ticket => ({ ticket, recorded: [...(after.tickets.find(entry => entry?.id === ticket.id)?.changedPaths ?? []), ...(byAfter.get(ticket.id)?.paths ?? [])] }));
+    const tickets = uncommitted({ instance, id, batch, after });
     const outside = changed.filter(path => !tickets.some(({ recorded }) => recorded.includes(path)));
     // A path no ticket of this batch changed may be what a ticket of another archived batch left.
     const claims = outside.length ? claimsOf(instance, all, id) : [], claimOf = path => claims.find(entry => entry.paths.includes(path));

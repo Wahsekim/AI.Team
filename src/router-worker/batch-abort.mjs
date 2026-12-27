@@ -8,7 +8,7 @@ import { TICKET_ID } from './ticket-id.mjs';
 import { closeBoundary, readBoundary, stateOf } from './write-boundary.mjs';
 import { settleForAbort, holdUnpassed, savedWhole, attributable, BY_HAND, HELD } from './review-resolve.mjs';
 import { LEFT_COMMAND, intact } from './batch-record.mjs';
-import { leftAt, LEFT } from './batch-left.mjs';
+import { leftAt, LEFT, unsavedIn } from './batch-left.mjs';
 import { unclosedWork, refusalOf, leftInTree } from './batch-not-closed.mjs';
 import { recordsFor } from './external-call-state.mjs';
 import { Refusal, need } from './refusals.mjs';
@@ -33,6 +33,14 @@ function finishArchived(instance, record, closed) {
   if (!still.every(same)) return null;
   for (const [, file] of still) rmSync(join(instance, file));
   return note;
+}
+
+function lastUnsaved(instance, productRoot) { try { return unsavedIn({ instance, productRoot }); } catch { return { tickets: [] }; } }
+
+// The way to the work of a batch an earlier abort archived: with its run id while that work is still in the product work tree.
+function noBatch(instance, productRoot) {
+  const last = lastUnsaved(instance, productRoot);
+  return `There is no batch to abort. ${last.tickets.length ? `Work of batch ${last.runId}, which abort archived, is still in the product work tree. Save it with: ${LEFT_COMMAND} --run ${last.runId}` : `The work an archived batch left in the product work tree is saved with: ${LEFT_COMMAND}`}`;
 }
 
 // Clears a batch that will not be run, or what a "before" that died left behind: the boundary is closed, this
@@ -102,12 +110,17 @@ export function abortBatch({ teamRoot, instanceRoot, notClosed, testOnlyBase }) 
         gone.length ? `Flagged for review, not passed, and no longer in the work tree: ${gone.map(entry => `${entry.ticket} (${entry.reason})`).join(', ')}` : '',
         found.length ? `Already saved as patches for this batch, and taken out of the work tree or being taken out: ${found.join(', ')}; that work is not saved again by hand` : ''].filter(Boolean).map(text => ` ${text}.`).join('');
       const stamp = new Date().toISOString(), note = { schemaVersion: 1, stage: 'batch-archived-without-commit', runId: id, archivedAt: stamp, commitsMade: made, held: holds, ...(unsettled ? { unsettled } : {}), boundary: beside ? 'periodic-review-open' : boundary ? 'closed' : 'not-restored', lockReleased,
-        next: `${hooksMoved}${work}: ${traced ? `save the work each ticket left as a patch, out of the work tree, with: ${LEFT_COMMAND}, then commit by hand on the working branch, or discard, only what belongs to no ticket${stuck.length ? '; a ticket left in the work tree that no review passed is never committed by hand: once the cause named below is gone, left saves it, unless abort already saved its patch' : ''}` : unknown}.${named}${out.length || stuck.length || aside.length ? ' A held patch comes back as the resume of a ticket of a later batch, where it is checked and reviewed as that ticket\'s work.' : ''}${boundary ? '' : ' The write-boundary file is missing or was changed: the owner rebuilds it with: node kit/scripts/team-mode.mjs boundary --instance <instance-root>'}${beside ? ` ${stillOpen(beside)}` : ''}` };
+        next: `${hooksMoved}${work}: ${traced ? `abort then saves the work each ticket left as a patch, out of the work tree, with: ${LEFT_COMMAND} --run ${id}; run that yourself only when abort ended before it or says so. Commit by hand on the working branch, or discard, only what belongs to no ticket${stuck.length ? '; a ticket left in the work tree that no review passed is never committed by hand: once the cause named below is gone, left saves it, unless abort already saved its patch' : ''}` : unknown}.${named}${out.length || stuck.length || aside.length ? ' A held patch comes back as the resume of a ticket of a later batch, where it is checked and reviewed as that ticket\'s work.' : ''}${boundary ? '' : ' The write-boundary file is missing or was changed: the owner rebuilds it with: node kit/scripts/team-mode.mjs boundary --instance <instance-root>'}${beside ? ` ${stillOpen(beside)}` : ''}` };
       appendToLedger(join(instance, LEDGER), `${stamp.slice(0, 10)} BATCH ${id} ARCHIVED WITHOUT COMMIT by rw-batch.mjs abort: the batch was not finished by the kit${reason}. ${work}${traced ? '' : `: ${unknown}`}.${named}\n`);
       const disposal = archiveBatch(instance, id, { 'abandoned.json': { ...note, digest: digest(note) } }, recordsFor(record), testOnlyBase);
       return { ...note, digest: digest(note), ...(disposal.length ? { disposal } : {}) };
     }
-    need(exists(join(instance, BATCH_FILE)) || ours || open, 'There is no batch to abort');
+    if (!(exists(join(instance, BATCH_FILE)) || ours || open)) need(false, noBatch(instance, productRoot));
+    // The lock of a command that died with no batch open, as a left does: with work still to save, freeing the lock is all there is to end.
+    if (ours && held.lease.commandPid !== undefined && !open && !exists(join(instance, BATCH_FILE)) && lastUnsaved(instance, productRoot).tickets.length) {
+      const released = releaseLease({ productRoot, lease: held.lease.digest }); need(!released.errors, `The lock could not be released: ${released.errors?.[0]?.reason}`);
+      need(false, `The lock a command of this team left when it died was released. ${noBatch(instance, productRoot)}`);
+    }
     // A review between batches ends here only when no batch, nor a before that died, stands over it.
     if (open) closeBoundary({ teamRoot: instance, periodic: !exists(join(instance, BATCH_FILE)) && !ours });
     const beside = leftOpen(instance);

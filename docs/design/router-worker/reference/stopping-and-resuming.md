@@ -33,9 +33,9 @@ review passed and the follower of a shared file whose owner it takes out (see
 "Abort"), archives the records under `batches/<run id>/`
 with a note, writes "ARCHIVED WITHOUT COMMIT" to `pm-decisions.md`, and
 commits nothing. Commits the kit had already made for the batch stay on the
-branch and are named. The rest of what the batch changed is still in the
-product work tree: `left` then saves each ticket's work in it as a patch and
-takes it out (see "Resuming left work"), and the PM or the owner commits by
+branch and are named. `abort` then runs `left`, which saves the work each other
+ticket left in the product work tree as a patch and takes it out (see "Resuming
+left work"). The PM or the owner commits by
 hand on the working branch, or discards, only what belongs to no ticket. A
 flagged ticket that `abort` could not take out is named as left in the work
 tree with no review passed; it is never committed by hand. When `abort` saved
@@ -146,7 +146,14 @@ not named.
 
 An `abort` that died after it archived the batch and before it cleared the
 team's root is finished by running `abort` again. It returns the note of the
-archive and makes no second one.
+archive, makes no second one, and runs `left`. When the batch was settled after
+it was archived, `abort` and `finish` do not run `left`: you may have brought
+back what is in the product work tree. It stays there, and the output names the
+`left` command. When the root is already clear, `abort` finds no batch and names
+`left`. It gives `--run <run id>` when the newest archive is an aborted batch and
+work of its tickets is still in the product work tree. A `left` that was killed
+leaves its lock: with such work in the tree, `abort` releases that lock, writes
+no ledger line and names `left` in the same way.
 
 When the write-boundary file is missing or was changed, abort still releases
 the lock and removes the record, and says the boundary was not restored: every
@@ -194,7 +201,14 @@ run id (where `resolve` saves, and the after record carries it) and then under
 the archive's id, which differs when `abort` archives under `unreadable-<time>`
 because `batches/<run id>` already exists (an `abort` that died inside the
 archive); `resolve`'s patch is named and not touched. Unflagged tickets, and
-flagged ones every required reviewer passed, stay in the tree.
+flagged ones every required reviewer passed, are left to `left`.
+
+**`abort` runs `left`.** Once a batch `after` closed is archived, `abort` runs
+`left --run <run id>` for it (see "Resuming left work") and prints the result
+under `left`, outside the sealed note. When `left` refuses, or a ticket's work is
+still in the tree, `abort` exits 2. Standard error then gives the `left` command
+to run and the cause. The archive stands. `abort` does not run `left` with
+`--not-closed`, nor for records that cannot be traced, which `left` refuses.
 
 `abort` takes nothing out, and names every ticket it would hold as left in the
 work tree with the reason, in two cases. The after record is not the one

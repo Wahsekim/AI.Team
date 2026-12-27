@@ -5,6 +5,7 @@ import { KitError } from './kit-error.mjs';
 import { digest as digestOf } from '../loop/contracts.mjs';
 import { declinedIn } from './owner-step.mjs';
 import { decidedIn } from './output-sizes.mjs';
+import { HELD_FOR_OWNER } from './held-reasons.mjs';
 import { short } from './chain-summary.mjs';
 import { wordsConflict } from '../loop/monitoring-attestation.mjs';
 
@@ -15,6 +16,7 @@ import { wordsConflict } from '../loop/monitoring-attestation.mjs';
 //   done(s, o), soft(s, exit): an exit other than 0 the records explain, stop(s, o): { why, digest, show } | null, show: paths into s,
 //   answered(s): { why, digest, said } | null: the stop `limit` as far as the owner declined what the record proposes, with a sentence for each such value,
 //   ended(s, o): whether a record that follows from the PM's answer, or what `o` gives now, ends that stop without --past. A settlement of an open batch answers none,
+//   only(s): whether the table holds the step for this batch, unexplained(s): why it failed when its command said nothing on standard error,
 //   asked(o): whether the PM asked for the step, idle(s): what the summary says of a step that does not apply }
 // `o`: what the PM gives: root, past (each `<step>:<digest8>` whose stop the PM passed), passAmber, result, attestation, observer, coverage, q3, q4, notes, agents (id by reviewer), notVerified, session, meter,
 //   pushed (<remote>/<branch>), pipeline ('passed' | 'failed'), merged (true or a ref), note,
@@ -29,12 +31,14 @@ const read = part => part.state === 'read';
 const batch = (command, o, ...rest) => ['rw-batch.mjs', command, '--instance', o.root, ...rest];
 const given = (flag, value) => value === undefined ? [] : [flag, value];
 const proposing = limits => (limits ?? []).filter(entry => Object.keys(entry.proposal ?? {}).length);
-const step = fields => Object.freeze({ applies: always, refuse: none, conflict: none, soft: never, stop: none, answered: none, ended: never, asked: always, idle: () => 'does not apply', show: [], ...fields });
+const step = fields => Object.freeze({ applies: always, refuse: none, conflict: none, soft: never, stop: none, answered: none, ended: never, only: always, unexplained: none, asked: always, idle: () => 'does not apply', show: [], ...fields });
 // review-brief, review, resolve and commit take no --run. For an archived batch they would act on another one, and `resolve` would end its review.
 const elsewhere = s => s.inRoot === false ? `This step names no run: it would act on the batch the team's root holds (${s.rootRun ?? 'none'}), and a record of ${s.runId}, which is archived, is missing or cannot be read. Nothing was run` : null;
 // settle takes the run of an archived batch, and only abort archives one whose commits are all held.
-const unarchived = s => s.open && read(s.after) && s.after.record.holdAll ? `Every commit of ${s.runId} is held, and it is not archived. Run abort, then left, then finish again` : null;
+const unarchived = s => s.open && read(s.after) && s.after.record.holdAll ? `Every commit of ${s.runId} is held, and it is not archived. Run abort, then finish again` : null;
 const archived = s => !s.inRoot && (read(s.commit) || read(s.settlement));
+// Every commit is held after the reviews: the batch is archived by abort, which runs left.
+const noneLeft = s => s.resolution !== undefined && read(s.resolution) && s.resolution.record.removed.length > 0 && !s.resolution.record.commits.length;
 const resolved = s => read(s.resolution) || archived(s);
 const rootStep = ({ argv, ...fields }) => step({ ...fields, refuse: elsewhere, argv: (s, o) => { if (elsewhere(s)) throw new KitError(elsewhere(s)); return argv(s, o); } });
 
@@ -94,6 +98,11 @@ function settleStop(s) {
 
 const reviewing = s => !s.aborted;
 const delivering = s => s.committed !== 0;
+// A ticket that is waited on and has no commit of its own is in no list of the resolution: the verdict that held it, by its id.
+const ownersOf = ({ waitsOn = [] }, { removed }, reviews) => Object.fromEntries(waitsOn.filter(id => !removed.some(entry => entry.ticket === id)).flatMap(id => {
+  const found = Object.values(reviews).flatMap(review => review.verdict?.tickets ?? []).find(item => item.id === id && [HELD_FOR_OWNER, 'rejected'].includes(item.verdict));
+  return found ? [[id, found.verdict]] : [];
+}));
 const lastIn = (s, states) => read(s.delivery) && states.includes(s.delivery.record.state);
 const deliver = (s, o, state, ...rest) => batch('deliver', o, '--run', s.runId, '--state', state, ...rest, '--after', afterOf(read(s.delivery) ? s.delivery.record : null));
 const pushesAgain = (s, o) => o.pushed !== undefined && lastIn(s, ['pipeline-failed']);
@@ -115,9 +124,14 @@ const STEPS = Object.freeze([
   reviewer => rootStep({ name: `review-${reviewer}`, reviewer, command: 'finish', runbook: 5, applies: reviewing, argv: (s, o) => batch('review', o, '--reviewer', reviewer, '--agent', o.agents[reviewer]),
     done: s => read(s.reviews[reviewer]) && judged(s.reviews[reviewer]), stop: (s, o) => reviewStop(s.reviews[reviewer], o), ended: resolved, show: [`reviews.${reviewer}.verdict.attempt`, `reviews.${reviewer}.verdict.tickets`] }),
   rootStep({ name: 'resolve', command: 'finish', runbook: 5, applies: s => reviewing(s) && s.flagged !== false, argv: (s, o) => batch('resolve', o, '--read', s.verdictsRead ?? 'unreadable'), done: s => read(s.resolution),
-    stop: ({ resolution }) => read(resolution) && resolution.record.removed.length
-      ? { why: resolution.record.commits.length ? 'held' : 'none-left', digest: resolution.record.digest, show: { held: resolution.record.removed, commits: resolution.record.commits } } : null, ended: archived,
+    stop: ({ resolution, escalations, reviews }) => read(resolution) && resolution.record.removed.length
+      ? { why: resolution.record.commits.length ? 'held' : 'none-left', digest: resolution.record.digest, show: { held: resolution.record.removed.map(entry => ({ ...entry, owners: ownersOf(entry, resolution.record, reviews), escalations: escalations.filter(({ ticket }) => ticket === entry.ticket).map(({ id }) => id) })), commits: resolution.record.commits } } : null, ended: archived,
     show: ['resolution.record.removed', 'resolution.record.commits', 'resolution.record.failedAtBrief'] }),
+  // `inRoot` once aborted: an abort that died while it cleared the team's root.
+  rootStep({ name: 'abort', command: 'finish', runbook: 6, only: s => s.aborted ? s.inRoot || noneLeft(s) : noneLeft(s) && !read(s.commit), argv: (s, o) => batch('abort', o), done: s => s.aborted && !s.inRoot }),
+  // Only for an abort that ended before left saved everything. `unsaved` is null when the product cannot be read, and left then says why.
+  step({ name: 'left', command: 'finish', runbook: 8, only: s => s.unsaved === null || s.unsaved?.length > 0, argv: (s, o) => batch('left', o, '--run', s.runId), done: s => s.unsaved?.length === 0,
+    unexplained: s => s.unsaved?.length ? `${s.unsaved.join(', ')}: work of ${s.unsaved.length} ticket(s) is still in the product work tree. The output of left says why for each, and what to do` : null }),
   rootStep({ name: 'commit', command: 'finish', runbook: 6, applies: s => reviewing(s) && !(read(s.after) && s.after.record.holdAll), argv: (s, o) => batch('commit', o, ...given('--not-verified', o.notVerified)),
     done: s => read(s.commit) && !s.inRoot, show: ['commit.record.commits', 'commit.record.branch', 'commit.record.verification.committedTree', 'commit.record.left'] }),
   step({ name: 'measure', command: 'finish', runbook: 7, refuse: unarchived, argv: (s, o) => ['measure-spawn.mjs', o.session, '--json'], done: s => read(s.settlement), stop: FROM_OUTPUT }),
@@ -140,5 +154,5 @@ const STEPS = Object.freeze([
     done: s => lastIn(s, FINAL), show: ['delivery.record.state', 'delivery.record.evidence.verified'] }),
 ]);
 
-// The table for one batch: a step per reviewer stands once for each reviewer the state names.
-export const stepsOf = s => STEPS.flatMap(entry => typeof entry === 'function' ? s.reviewers.map(entry) : [entry]);
+// The table for one batch: a step per reviewer stands once for each reviewer the state names, and one with `only` where that holds.
+export const stepsOf = s => STEPS.flatMap(entry => typeof entry === 'function' ? s.reviewers.map(entry) : entry.only(s) ? [entry] : []);

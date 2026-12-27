@@ -481,7 +481,7 @@ refuses.
   `PUSH_GATE_FAILED`, the command's `exit`, `timedOut` and the last 2000
   characters of its output in `tail` (given once: the `reason` does not repeat
   it), and a `PUSH GATE FAILED` line in `pm-decisions.md`. Nothing is committed. The PM archives the batch with
-  `abort`, saves the tickets' work with `left`, and replans: the fix goes in a
+  `abort`, which saves the tickets' work, and replans: the fix goes in a
   ticket of a later batch, or the owner decides an exception in the product's
   own scanner configuration. Run again, `commit` runs the check again.
 - **A pass** is recorded in `commit.json` as `pushGate` (`command`, `base`,

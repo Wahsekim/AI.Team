@@ -53,7 +53,7 @@ test('a batch settled early still stops at a HIGH and at an AMBER before resolve
 test('a batch settled early still stops where resolve held every commit, or one of them', async t => {
   const none = await ready(t); unmetered(none.f); rw(none.f, 'review', '--reviewer', 'code', '--agent', answered(none.f, HIGH('T-1', 'T-2'))); rw(none.f, 'resolve'); assert.equal(has(none.f, RESOLUTION), true);
   const run = finish(none.f, none.runId); assert.equal(run.status, 2, said(run)); assert.match(run.stdout, /STOPPED at resolve \(none-left\)/); assert.equal(has(none.f, `batches/${none.runId}`), false);
-  well(pasted(none.f, linesIn(run, ' abort ')[0])); well(finish(none.f, none.runId));
+  well(pasted(none.f, linesIn(run, ' finish ')[0])); assert.equal(has(none.f, `batches/${none.runId}`), true);
 
   const { f, runId } = await ready(t), meter = join(f.base, 'METER.json'), agent = answered(f, HIGH('T-2'));
   writeFileSync(meter, well(cli(f, ['kit/scripts/measure-spawn.mjs', sessionOf(f), '--json'])).stdout);

@@ -332,6 +332,6 @@ happens to export.
   variable that fixes it, and the owner declares it with
   `team-mode.mjs limits`; the next batch's `before` picks it up. The open batch
   whose check failed on the environment ran under the old one: archive it with
-  `abort` and save its tickets' work with `left`, then resume that work in a
+  `abort`, which saves its tickets' work, then resume that work in a
   new batch ("Resuming left work"). The PM does not export the variable in its
   own shell to get a pass.

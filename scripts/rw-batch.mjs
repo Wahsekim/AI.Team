@@ -11,10 +11,11 @@
 //   Clears a batch that will not be run, or what a "before" that died left behind. Also ends a review; the periodic review a
 //   smoke batch ran beside stays open, and a second abort ends it. A batch that
 //   "after" closed is archived; each ticket flagged for review that no review passed is saved as a patch under
-//   reviews/held/<run id>/ and taken out of the work tree. A batch "after" has not closed is refused while a ticket's work is in the
+//   reviews/held/<run id>/ and taken out of the work tree, then the rest is saved as left --run <run id> does (`left` in the output).
+//   Exit 2 when left refused or a ticket's work is still in the tree: standard error gives the left command to run. A batch "after" has not closed is refused while a ticket's work is in the
 //   product tree: run after first, or give --not-closed: that work then stays there, unsaved, and the output names it per ticket.
 // left --instance <instance-root> [--run <run id>]
-//   For an archived batch (the newest by default): saves the work each ticket left in the product work tree as a patch
+//   For an archived batch (the newest by default), as abort does itself: saves the work each ticket left in the product work tree as a patch
 //   under left/<run id>/, takes it out of the tree and prints the resume of each. Exit 2 when refused or a ticket is left.
 // after RESULT.json --instance <instance-root> [--receipt]
 //   RESULT.json is the engine's return, or the harness's task output file that holds it under `result`. Matches it against the frozen batch, compares the product with the
@@ -135,7 +136,7 @@ import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { resolve, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { abortBatch } from '../src/router-worker/batch-abort.mjs';
+import { abortAndSave } from '../src/router-worker/batch-abort-left.mjs';
 import { draftRefusals } from '../src/router-worker/batch-draft.mjs';
 import { methodsNotice } from '../src/router-worker/batch-form.mjs';
 import { BATCH_FILE, LAUNCH_FILE, AFTER_FILE, RETURN_FILE, SETTLE_FILE, ARCHIVE } from '../src/router-worker/batch-files.mjs';
@@ -188,9 +189,10 @@ if (['abort', 'commit', 'resolve'].includes(process.argv[2])) {
   const [flag, root, ...extra] = process.argv.slice(3), notVerified = process.argv[2] === 'commit' && extra.length === 2 && extra[0] === '--not-verified' ? extra[1] : undefined, read = process.argv[2] === 'resolve' && extra.length === 2 && extra[0] === '--read' ? extra[1] : undefined;
   const notClosed = process.argv[2] === 'abort' && extra.length === 2 && extra[0] === '--not-closed' ? extra[1] : undefined;
   if (flag !== '--instance' || !root || (extra.length && notVerified === undefined && read === undefined && notClosed === undefined)) { console.error(usage()); process.exit(1); }
-  const done = { abort: abortBatch, commit: commitBatch, resolve: resolveBatch }[process.argv[2]]({ teamRoot: join(resolve(root), 'kit'), instanceRoot: resolve(root), notVerified, read, notClosed });
+  const { unsaved, ...done } = { abort: abortAndSave, commit: commitBatch, resolve: resolveBatch }[process.argv[2]]({ teamRoot: join(resolve(root), 'kit'), instanceRoot: resolve(root), notVerified, read, notClosed });
   print({ ...done, ...ownerStepsOf(done, resolve(root)) });
-  if (!done.errors && done.removed?.length) process.exitCode = 2;
+  if (unsaved) console.error(unsaved);
+  if (!done.errors && (done.removed?.length || unsaved)) process.exitCode = 2;
   await leave();
 }
 if (process.argv[2] === 'plan-check') {

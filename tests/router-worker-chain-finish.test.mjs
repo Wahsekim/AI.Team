@@ -98,7 +98,7 @@ test('a batch held whole is refused until abort archived it, then measured and s
   const { f, runId, engine } = await returned(t); engineMetered(engine); git(f.product, 'commit', '-q', '--allow-empty', '-m', 'someone else'); const before = commits(f);
   assert.equal(close(f, '--past', pastIn(close(f))).status, 0);
   const run = finish(f, runId);
-  assert.equal(run.status, 2, run.stdout); assert.match(run.stderr, /Run abort/); assert.equal(existsSync(join(f.root, 'batches')), false);
+  assert.equal(run.status, 2, run.stdout); assert.match(run.stderr, /Run abort, then finish again/); assert.equal(existsSync(join(f.root, 'batches')), false);
   assert.equal(cli(f, [BATCH, 'abort', '--instance', '.']).status, 0);
   const settled = finish(f, runId);
   assert.match(settled.stdout, /settle +done now: status/); assert.equal(kept(f, runId, 'settlement.json').stage, 'batch-settled'); assert.equal(commits(f), before);
