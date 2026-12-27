@@ -4,13 +4,14 @@
 //   node <kit>/scripts/finding.mjs add --instance <root> < finding.json                              record one, print its id
 //   node <kit>/scripts/finding.mjs detect <id> (--signal <id> | --undetectable <reason>) --instance <root>
 //   node <kit>/scripts/finding.mjs adopt <id> --change <text> --signal <id> [--run <run id>] --instance <root>
-//   node <kit>/scripts/finding.mjs list [--json] --instance <root>
+//   node <kit>/scripts/finding.mjs list [--json | --unadopted] --instance <root>
+//     --unadopted: for the Coach's brief, the findings no change was adopted against, the newest first, 20 at most
 // A finding is never closed or deleted. Record and fields: docs/findings.md.
 import { readFileSync, existsSync, statSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { loadFindings, updateFindings, addFinding, detectFinding, adoptFinding, countsOf } from '../src/findings/store.mjs'
 
-const USAGE = 'usage: node scripts/finding.mjs add --instance <root> < finding.json | detect <id> (--signal <id> | --undetectable <reason>) --instance <root> | adopt <id> --change <text> --signal <id> [--run <run id>] --instance <root> | list [--json] --instance <root>'
+const USAGE = 'usage: node scripts/finding.mjs add --instance <root> < finding.json | detect <id> (--signal <id> | --undetectable <reason>) --instance <root> | adopt <id> --change <text> --signal <id> [--run <run id>] --instance <root> | list [--json | --unadopted] --instance <root>'
 const OPTIONS = { detect: ['--signal', '--undetectable'], adopt: ['--change', '--signal', '--run'], add: [], list: [] }
 
 function die(message) {
@@ -22,9 +23,10 @@ function parse(argv) {
   const [mode, ...args] = argv
   if (!Object.hasOwn(OPTIONS, mode)) die(USAGE)
   const given = {}, rest = []
-  let json = false
+  let json = false, unadopted = false
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--json' && mode === 'list') json = true
+    else if (args[i] === '--unadopted' && mode === 'list') unadopted = true
     else if (args[i] === '--instance' || OPTIONS[mode].includes(args[i])) {
       if (args[i + 1] === undefined || args[i + 1].startsWith('--')) die(`${args[i]} needs a value\n${USAGE}`)
       if (args[i] in given) die(`${args[i]} is given twice\n${USAGE}`)
@@ -34,8 +36,8 @@ function parse(argv) {
   if (given['--instance'] === undefined) die(`--instance is required\n${USAGE}`)
   const root = resolve(given['--instance'])
   if (!existsSync(root) || !statSync(root).isDirectory()) die(`instance root not found: ${root}`)
-  if (rest.length !== (mode === 'detect' || mode === 'adopt' ? 1 : 0)) die(USAGE)
-  return { mode, root, id: rest[0], given, json }
+  if (rest.length !== (mode === 'detect' || mode === 'adopt' ? 1 : 0) || json && unadopted) die(USAGE)
+  return { mode, root, id: rest[0], given, json, unadopted }
 }
 
 function detection(given) {
@@ -54,17 +56,28 @@ const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`
 const summary = ({ total, system, owner, pending }) =>
   `${plural(total, 'finding')}: ${system} found by the system first, ${owner} by the owner first, ${plural(pending, 'owner finding')} without a detection`
 
+const SHOWN = 20, LINE = 200
+const lineOf = item => `${item.id}  ${item.foundBy}  ${detectionLabel(item)}  ${item.title}`
+const cut = line => line.length > LINE ? `${line.slice(0, LINE - 1)}…` : line
+
+function unadoptedList(record) {
+  const open = record.items.filter(item => !item.adoptions.length).reverse()
+  if (!open.length) return 'No finding without an adoption.'
+  const count = `${plural(open.length, 'finding')} without an adoption${open.length > SHOWN ? `, the ${SHOWN} newest shown` : ''}`
+  return [...open.slice(0, SHOWN).map(item => cut(lineOf(item))), count].join('\n')
+}
+
 function list(record, json) {
   if (json) return JSON.stringify(record, null, 2)
-  const lines = record.items.map(item => `${item.id}  ${item.foundBy}  ${detectionLabel(item)}  ${item.title}`)
+  const lines = record.items.map(lineOf)
   return [...(lines.length ? lines : ['No finding recorded.']), summary(countsOf(record))].join('\n')
 }
 
-const { mode, root, id, given, json } = parse(process.argv.slice(2))
+const { mode, root, id, given, json, unadopted } = parse(process.argv.slice(2))
 const now = () => new Date().toISOString()
 
 try {
-  if (mode === 'list') console.log(list(loadFindings(root), json))
+  if (mode === 'list') console.log(unadopted ? unadoptedList(loadFindings(root)) : list(loadFindings(root), json))
   else if (mode === 'add') {
     let input
     try { input = JSON.parse(readFileSync(0, 'utf8')) } catch (error) { throw new Error(`the finding on stdin is not valid JSON: ${error.message}`) }

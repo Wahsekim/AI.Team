@@ -13,7 +13,7 @@ import { undecidedStep } from './scan-decisions.mjs';
 const COUNT_TRIGGER = 'LIFECYCLE_ENTRIES', COACH_STEP = 'Dispatch the Coach once', STALE_AFTER = 2, MEMORY = 'memory/pm.md', PROJECT = 'profiles/project.md', LIFECYCLE = 'agents/lifecycle.md', LIFECYCLE_ARCHIVE = 'agents/archive';
 const SETTLED = ['batch-settled', 'batch-not-metered'];
 // The Coach's wrapper may have no shell, so the PM runs the scripts and hands over their output (agents/coach.md, Lessons Regime).
-const STATS = 'the output of `bash kit/scripts/lessons-stats.sh .` and of `node kit/scripts/kit-signals.mjs --instance .` in its brief';
+const STATS = 'the output of `bash kit/scripts/lessons-stats.sh .`, of `node kit/scripts/kit-signals.mjs --instance .` and of `node kit/scripts/finding.mjs list --unadopted --instance .` in its brief';
 export const COUNTERS = { last_coaching_lifecycle_entry: "the Coach's last dispatch", last_hardening_reset_entry: 'the last completed hardening recon' };
 const readText = path => { try { return readFileSync(path, 'utf8'); } catch { return null; } };
 const readJSON = path => { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; } };

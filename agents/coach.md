@@ -109,7 +109,8 @@ only the covered clause; the parts that need judgment stay. Record it in
 - End the output with what was adopted, for the PM's close
   (`docs/findings.md`, "Adopted at the Coach's close"): one line
   `ADOPTED: {"finding":"F-001","change":"<what changed, where>","signal":"<signal id>"}`
-  per adoption, or `ADOPTED: none, <reason>`.
+  per adoption, or `ADOPTED: none, <reason>`. The finding ids are in the
+  `finding.mjs list --unadopted` output of the brief.
 - Coach with concrete brief-change naming — never "be better"/"think more".
 - Paste-ready rule text + verbatim brief inserts; split recommendations by
   audience (index+overlay edits vs owner-decision items).

@@ -45,7 +45,7 @@ test('settle records the signals as of its batch, and fires one SIGNALS trigger 
     assert.ok(upkeep.signals.some(signal => signal.state === 'unknown'), 'signals it cannot read are recorded');
     assert.deepEqual(fired(upkeep), [{ code: 'SIGNALS', detail: 'not-metered same: rw-p0' }]);
     assert.equal(upkeep.coaching.due, true);
-    assert.match(upkeep.next.join('\n'), /Dispatch the Coach once with every trigger listed and the output of `bash kit\/scripts\/lessons-stats\.sh \.` and of `node kit\/scripts\/kit-signals\.mjs --instance \.` in its brief;/);
+    assert.match(upkeep.next.join('\n'), /Dispatch the Coach once with every trigger listed and the output of `bash kit\/scripts\/lessons-stats\.sh \.`, of `node kit\/scripts\/kit-signals\.mjs --instance \.` and of `node kit\/scripts\/finding\.mjs list --unadopted --instance \.` in its brief;/);
     assert.match(b.lastLine(), /; signals 1 news of 1 open\.$/);
     assert.deepEqual(JSON.parse(readFileSync(join(b.f.root, SETTLE_FILE), 'utf8')).upkeep, upkeep, 'sealed in the settlement');
   });
