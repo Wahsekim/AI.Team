@@ -665,10 +665,14 @@ recorded, proves neither and goes to the owner as before.
 Two bounds replace what the narrower rule no longer stops:
 
 - **Three review rounds.** The third rejection of a ticket goes to the owner,
-  whatever its cause. A round is a batch.
+  whatever its cause. A round is a batch. Its kind is `third-rejection`, or
+  `repeated-adverse` when a review of the ticket was also not obtained or held
+  for the owner.
 - **A token bound.** A ticket whose settled tokens, summed over its runs without
   a commit, pass twice `authorizationPerTicket` goes to the owner at the next
-  `before`. The runs are those the cap of three runs counts.
+  `before`. The runs are those the cap of three runs counts. While this
+  escalation, or the one of that cap, is open, a ticket that continues the
+  work under a new id is blocked too.
 
-What an escalation blocks and how it is lifted do not change, nor does decision
+What a review escalation blocks and how it is lifted do not change, nor does decision
 17 or the rule for one rejection and one review not obtained.

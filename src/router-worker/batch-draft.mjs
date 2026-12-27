@@ -79,9 +79,9 @@ export const DRAFT_CHECKS = {
     const waiting = blockedTickets({ instance, tickets: batch.tickets, archived, open: owed }), why = id => owed.find(entry => entry.id === id).reason;
     need(!waiting.length, `These tickets wait for reviews an abort could not finalize: ${waiting.slice(0, 10).map(entry => `${plain(entry.ticket)} (batch ${plain(entry.escalation)}: ${why(entry.escalation)})`).join(', ')}. Remove that cause, then run before again: it finalizes those reviews first, from the archived records. A batch without these tickets, or tickets that resume their saved work, opens`, 'REVIEW_NOT_FINALIZED');
   },
-  escalated: ({ instance, batch, archived }) => {
-    const blocked = blockedTickets({ instance, tickets: batch.tickets, archived });
-    need(!blocked.length, `These tickets are blocked by an escalation the owner has not acknowledged: ${blocked.slice(0, 10).map(entry => `${plain(entry.ticket)} (${plain(entry.escalation)})`).join(', ')}. A ticket is blocked when it is the escalated ticket, its paths overlap that ticket's paths, it depends on a blocked ticket, or it resumes the saved work of one. Report the escalation to the owner and replan: a batch without these tickets opens. The owner lifts an escalation at an interactive terminal with: team-mode.mjs acknowledge <escalation id> --instance <instance-root>`, 'TICKET_ESCALATED');
+  escalated: ({ instance, batch, archived, records }) => {
+    const blocked = blockedTickets({ instance, tickets: batch.tickets, archived, records });
+    need(!blocked.length, `These tickets are blocked by an escalation the owner has not acknowledged: ${blocked.slice(0, 10).map(entry => `${plain(entry.ticket)} (${plain(entry.escalation)})`).join(', ')}. A ticket is blocked when it is the escalated ticket, its paths overlap that ticket's paths, it depends on a blocked ticket, it resumes the saved work of one, or it continues the work of a ticket whose runs or tokens are spent. Report the escalation to the owner and replan: a batch without these tickets opens. The owner lifts an escalation at an interactive terminal with: team-mode.mjs acknowledge <escalation id> --instance <instance-root>`, 'TICKET_ESCALATED');
   },
   // ADR 0011, decision 10: the trigger list is frozen into the batch; a change since the last batch is logged once it opens.
   reviewList: ({ instance }) => {
@@ -165,7 +165,7 @@ export async function draftRefusals(instance, batch, { testOnlyPlatform } = {}) 
   gather(() => { review = DRAFT_CHECKS.reviewList({ instance }); }, () => { routed = routedSetting(frozenSetting(DRAFT_CHECKS.externalSetting({ instance }).setting, testOnlyPlatform)); });
   const ids = records.map(({ id }) => id), history = reviewHistory(instance, ids);
   // `routed` stays out of the checks: before refuses first without it, in a sentence that names no external reviewer.
-  const given = { instance, batch, archived, owed: owedByAborts(instance, ids), ...team, ...(review ? { review, history } : {}), ...(batch.runId == null ? {} : { runId: batch.runId }) }, NEEDS = { runId: 'runId', reviewCalls: 'review' }, { form: done, compiles, run, ...rest } = DRAFT_CHECKS;
+  const given = { instance, batch, archived, records, owed: owedByAborts(instance, ids), ...team, ...(review ? { review, history } : {}), ...(batch.runId == null ? {} : { runId: batch.runId }) }, NEEDS = { runId: 'runId', reviewCalls: 'review' }, { form: done, compiles, run, ...rest } = DRAFT_CHECKS;
   const refusals = once(gather(...Object.entries(rest).filter(([name]) => !NEEDS[name] || Object.hasOwn(given, NEEDS[name])).map(([, check]) => readable(() => check(given)))));
   // The tickets whose package holds are compiled whatever the others lack; the packages check has reported those.
   let entries = [];

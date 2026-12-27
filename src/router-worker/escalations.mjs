@@ -6,7 +6,7 @@ import { instanceOf } from './roots.mjs';
 import { overlap } from './path-grants.mjs';
 import { plain } from './batch-files.mjs';
 import { byPerson, AT_TERMINAL } from './switch.mjs';
-import { savedOriginsIn } from './earlier-runs.mjs';
+import { savedOriginsIn, earlierRuns } from './earlier-runs.mjs';
 
 // ADR 0011, decisions 16 and 17, with the owner's rules of 2026-11-20 and 2026-12-27: a ticket whose review was not obtained in a
 // second batch goes to the owner; one of each counts too. Two rejections go when the author objected or a finding repeats, a third
@@ -19,7 +19,7 @@ const same = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
 export const linesOf = path => { let text; try { text = readFileSync(path, 'utf8'); } catch { return []; } return text.split('\n').filter(Boolean).map(line => { try { return JSON.parse(line); } catch { return null; } }).filter(Boolean); };
 const append = (path, rows) => { if (rows.length) appendToLedger(path, rows.map(row => JSON.stringify(row) + '\n').join('')); };
 
-const contested = finding => finding.contested !== undefined || ['withdrawn', 'lowered', 'escalated'].includes(finding.result) || finding.raisedIn === 'second-answer';
+const contested = finding => finding.contested !== undefined || ['withdrawn', 'lowered', 'escalated'].includes(finding.result);
 const fileIn = (productRoot, file) => relative(productRoot, resolve(productRoot, String(file).replace(/:\d+$/, '')));
 // Whether two rejections go to the owner. `own`: the finding lines of their tickets in the two batches. A rejection without one was
 // written before findings were kept: it proves neither case, and escalates.
@@ -99,7 +99,7 @@ const openEscalations = instance => { const lifted = liftedIn(instance); return 
 export const numberedEscalations = instance => { const lifted = liftedIn(instance), lines = linesOf(join(instance, ESCALATIONS)), standing = standingOf(lines); return lines.map((entry, at) => ({ number: at + 1, entry, open: standing.includes(entry) && !lifted(entry) })); };
 
 // decisions/0008: a ticket runs at most three times, the initial run and two retries.
-const MAX_UNCOMMITTED_RUNS = 3;
+const MAX_UNCOMMITTED_RUNS = 3, SPENT = ['attempts-exhausted', 'tokens-exhausted'];
 // ADR 0011, amendment of 2026-12-27: how many times its authorization a ticket's runs without a commit may spend in all.
 const TOKEN_FACTOR = 2;
 // Why a run was not committed, as far as its archive tells: the ticket's own check, or the findings of its batch.
@@ -136,11 +136,13 @@ function raiseSpent({ instance, runs, at, kind, mark, said, more = {} }) {
 // The tickets of a batch an open escalation blocks: the escalated ticket itself, a ticket whose paths overlap its
 // paths, a ticket that depends on a blocked one, directly or through others, here or in an archived batch, and a ticket that
 // resumes the saved patch of a blocked one, or a copy of the bytes of one (ADR 0012, decision 11). A batch file names its resume by path; a batch record
-// froze it with its digest. `open`: the blocks to apply, the open escalations unless given.
-export function blockedTickets({ instance, tickets, archived, open = openEscalations(instance) }) {
+// froze it with its digest. An escalation of spent runs also blocks a ticket that continues their work, as earlierRuns links it over
+// `records`, the archives' batch records. `open`: the blocks to apply, the open escalations unless given.
+export function blockedTickets({ instance, tickets, archived, records = [], open = openEscalations(instance) }) {
   const blocked = new Map();
   // An exhausted ticket is blocked under every id its runs were filed under.
-  for (const entry of open) for (const id of [entry.ticket, ...(Array.isArray(entry.tickets) ? entry.tickets : [])]) if (!blocked.has(String(id).toLowerCase())) blocked.set(String(id).toLowerCase(), entry);
+  const idsOf = entry => [entry.ticket, ...(Array.isArray(entry.tickets) ? entry.tickets : [])];
+  for (const entry of open) for (const id of idsOf(entry)) if (!blocked.has(String(id).toLowerCase())) blocked.set(String(id).toLowerCase(), entry);
   for (const ticket of tickets) {
     const entry = open.find(item => ticket.paths.some(path => item.paths.some(other => overlap(path, other))));
     if (entry && !blocked.has(ticket.id.toLowerCase())) blocked.set(ticket.id.toLowerCase(), entry);
@@ -150,10 +152,17 @@ export function blockedTickets({ instance, tickets, archived, open = openEscalat
     if (isAbsolute(path) || path.split(/[\\/]/).includes('..')) return null;
     try { const file = join(instance, path); return lstatSync(file).isFile() && realpathSync(file).startsWith(realpathSync(instance) + sep) ? bytesDigest(readFileSync(file)) : null; } catch { return null; }
   };
-  const originsOf = savedOriginsIn(instance), graph = [...archived, ...tickets].map(ticket => {
-    const from = originsOf(typeof ticket.resume === 'string' ? { patch: ticket.resume, digest: fileDigest(ticket.resume) } : ticket.resume).map(found => found.ticket);
-    return { ...ticket, from };
-  });
+  const resumeOf = ticket => typeof ticket.resume === 'string' ? { patch: ticket.resume, digest: fileDigest(ticket.resume) } : ticket.resume;
+  const originsOf = savedOriginsIn(instance), graph = [...archived, ...tickets].map(ticket => ({ ...ticket, from: originsOf(resumeOf(ticket)).map(found => found.ticket) }));
+  const spent = open.filter(entry => SPENT.includes(entry.kind));
+  if (spent.length) {
+    const runsOf = earlierRuns(instance, records);
+    // An archived ticket is asked by its id alone: a link it froze before the kit committed it is closed.
+    for (const [ticket, resume] of [...archived.map(({ id }) => [{ id }]), ...tickets.map(ticket => [ticket, resumeOf(ticket)])]) {
+      const { work } = runsOf(ticket, resume), entry = spent.find(item => idsOf(item).some(id => work.some(other => same(id, other))));
+      if (entry && !blocked.has(ticket.id.toLowerCase())) blocked.set(ticket.id.toLowerCase(), entry);
+    }
+  }
   for (let grew = true; grew;) {
     grew = false;
     for (const ticket of graph) {
