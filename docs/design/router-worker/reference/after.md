@@ -223,8 +223,8 @@ was frozen, or the tree fails its verification and no ticket can be told
 apart, and the PM or the owner judges it by hand. Such a batch is not put
 in review. Each ticket still keeps the reviewers it needs (`tickets[].review`).
 `next` names `abort`, which archives the batch and takes each ticket flagged for
-review out of the work tree as a patch (see "Abort"), then `left`, which does
-the same for every other ticket's work (see "Resuming left work"): only what
+review out of the work tree as a patch (see "Abort"), then runs `left`, which
+does the same for every other ticket's work (see "Resuming left work"): only what
 belongs to no ticket may then be committed by hand. When a batch that is not
 held leaves paths behind, `next` names `left` too, to run once the batch is
 committed or archived.
@@ -337,7 +337,7 @@ not.
 | It stops at | What you do |
 |---|---|
 | `after`: `finding`, `limit` (a proposed limit the owner has not declined), `stuck` (a ticket's work still in the tree) | read the record, then the printed line with `--past`. A proposal the owner declined does not stop `close`: its line names the limit, the value and the to-do with the answer |
-| `after`: `all-held` | the same; `close` then attests, reconciles and ends. Then `abort`, `left`, `settle` |
+| `after`: `all-held` | the same; `close` then attests, reconciles and ends. Then `abort`, `settle` |
 | `brief-R`: `verification-failed` | deal with the cause and brief again by hand, or go on with the brief as it stands with `--past`. After a verdict that accepts the report no other brief of R is made; after a refused report or a no-answer `close` makes the next one. If no later brief of the batch ran every command well, `resolve` refuses when the tree holds only what would be committed and no ticket is held: then only `abort` is left |
 | `brief-R`: `refused`, `not-obtained` (an external answer) | `close` again; when the summary says the lifecycle entry was not written, run the command it gives first |
 | `brief-R` fails: the brief file is gone or is not the one sealed | no prompt is printed, and the summary names each other prompt that waits. Record the attempt with `review --no-answer`, then `close` again makes the next brief. When a command had failed at the lost brief, `review-brief` makes it again and spends no attempt |
@@ -461,7 +461,7 @@ arguments, a fault, or `measure-spawn.mjs` that found no transcript.
 | `review-R`: `objected` | get the second answer and judge it with `review`, with `--accept <id>` for each finding kept or unanswered that you accept, then `finish` |
 | `review-R`: `verification-failed` | `--past` lets `resolve` judge it: it refuses as said above |
 | `resolve`: `held` | read the record, then `--past`: `commit` commits what is left |
-| `resolve`: `none-left` | every commit is held and `commit` is not run: `abort`, `left`, then `finish`, which measures and settles |
+| `resolve`: `none-left` | every commit is held. The stop names each held ticket with the reason, and the id of its open escalation. Read the record, then `--past`: `finish` runs `abort`, which saves the work each ticket left, then measures and settles. It runs no `commit` and no verification command |
 | `measure`: `unfinished` | an agent that can be the batch's own has not finished: wait and run `finish` again, or `--past` when it ended without a result or belongs to other work. When the summary cannot show every agent, the line with `--past` is only in the file it names, below the whole list. The same holds for the line that goes on after a failure, a signal or a fault. When that run read no such agent, the line leaves the `--past` out |
 | `settle`: `review`, `limit` (a proposed limit the owner has not declined) | read the settlement, then `--past`. A proposed limit is the owner's to decide, from the to-do `settle` recorded. Once the owner declined it, `limit` no longer stops `finish`: the line of `settle` names the limit, the value and the to-do with the answer |
 | `pipeline`: `pipeline-failed` | fix the cause, push, `git fetch`, then `finish` with `--pushed`. When the pipeline passed on a second run of the same push, `--pipeline passed`. To give the batch up, `deliver --state abandoned --note` by hand |
@@ -476,7 +476,10 @@ printed line, which reads it.
 `--past` is given once per stop, and the summary prints the line that holds
 them all, those you gave before included while they are needed. Each is
 compared with its record before anything runs, and nothing runs when one names
-another stop. The meter leaves no record: its stop is compared by the ids of
+another stop. The line given at `none-left` can be run again after a failure or a
+kill. `finish` then ends the `abort` that did not finish, makes no second
+archive, and runs `left` when an `abort` ended before it had saved the work. It
+settles only once that work is out of the product work tree. The meter leaves no record: its stop is compared by the ids of
 the agents once it has run, and `settle` waits. An unfinished agent of another
 workflow of the session does not count when every agent of that workflow has a
 type and none has one of the engine's, or when every agent of it that has a
@@ -506,7 +509,8 @@ for, and the push with the `finish --pushed` line that records it. A ticket esca
 to the owner is named there and where `resolve` holds it. When `commit` could
 not write its ledger line, or left a review place undisposed, the first line
 says `DONE with a warning of commit`, with exit 0. The dispatch of a reviewer,
-an objection, `abort`, `left`, the push and the merge stay turns of yours.
+an objection, `abort` of a batch with a ticket still to commit, the push and the
+merge stay turns of yours.
 
 **The delivery.** `finish` never pushes, waits for a pipeline or merges. Once
 you have done it, say so, and `finish` records it with

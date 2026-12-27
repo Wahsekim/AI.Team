@@ -12,6 +12,7 @@ import { currentClaim } from './external-call-state.mjs';
 import { routedSetting } from './external-setting.mjs';
 import { failuresAtBriefs, verdictsRead } from './review-resolve.mjs';
 import { linkedEntries } from './review-entries.mjs';
+import { unsavedIn } from './batch-left.mjs';
 import { numberedEscalations } from './escalations.mjs';
 import { monitoringOf, recordedAttestations } from './monitoring.mjs';
 import { ownerAnswers } from './owner-step.mjs';
@@ -75,6 +76,13 @@ export function reviewCallsOf(instance, s) {
   }));
 }
 
+// The tickets whose work an abort left in the product work tree, or null when that cannot be read. A batch settled since is left alone:
+// what is in the tree now, the PM brought back.
+function unsavedOf(instance, { runId }, { abandoned, settlement }) {
+  if (!abandoned || (settlement && (settlement.settledAt ?? settlement.markedAt) > abandoned.archivedAt)) return [];
+  return attempt(() => unsavedIn({ instance, productRoot: productOf(instance), runId }).tickets, null);
+}
+
 // The state of the batch `runId`, or of the latest one; { problem } when there is none or the batches cannot be listed.
 export function chainState(instance, runId) {
   const found = attempt(() => runOf(instance, runId), { problem: 'The batches of this instance cannot be read' });
@@ -104,6 +112,7 @@ export function chainState(instance, runId) {
     commit: partOf(run.records.commit, kept.commit),
     // null: the archive does not say. An abort that made no commit archives no list of them.
     committed: open ? 0 : attempt(() => kept.abandoned?.commitsMade.length === 0 ? 0 : archivedCommits(instance, run.runId).commits.length, null),
+    unsaved: unsavedOf(instance, run, kept),
     settlement: partOf(run.records.settlement, kept.settlement),
     delivery: log.unreadable || log.broken ? UNKNOWN : log.last ? { state: 'read', record: log.last, pushedTip: log.lines.findLast(line => line.state === 'pushed')?.evidence?.tip ?? null } : ABSENT,
   };

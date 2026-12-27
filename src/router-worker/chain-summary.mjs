@@ -48,6 +48,8 @@ const SAID = {
   reconcile: s => s.reconciled ? 'the ledgers hold the run and its attestation' : 'the ledgers do not show the run',
   resolve: ({ resolution: { record } }) => `held ${listed(record.removed.map(item => item.ticket))}; ${record.commits.length} to commit`
     + `${record.failedAtBrief?.length ? `; ${record.failedAtBrief.length} command(s) failed at a brief` : ''}`,
+  abort: () => 'archived without a commit',
+  left: () => 'no work of a ticket is left in the product work tree',
   commit: ({ commit: { record } }) => `${listed(record.commits.map(item => `${item.ticket} ${item.sha.slice(0, 8)}`))} on ${record.branch}`
     + `; committed tree ${record.verification.committedTree}; left in the work tree: ${record.left.length} path(s)`,
   measure: (s, o, ran) => ran ? `${ran.meter?.subagents?.length ?? 'unknown'} agent(s) measured` : 'its usage is in the settlement',
@@ -69,7 +71,7 @@ const REASONS = {
   tickets: ({ id, item, finding, findings = [] }) => findings.length
     ? findings.map(entry => `${entry.id} HIGH ${entry.rule} ${entry.file}:${entry.line} ${JSON.stringify(entry.summary)}`) : item === 'AMBER' ? [`${id} AMBER ${JSON.stringify(finding)}`] : [],
   unchecked: ({ id, notChecked }) => [`${id} AMBER with ${notChecked?.length ? `rule(s) not checked: ${notChecked.join(', ')}` : 'no text of its concern on record: read the report'}. --pass-amber does not pass it`],
-  held: ({ ticket, reason, waitsOn, patch }) => [`held ${ticket} (${reason}${waitsOn ? ` on ${waitsOn.join(', ')}` : ''}): ${patch}`],
+  held: ({ ticket, reason, waitsOn, escalations, patch }) => [`held ${ticket} (${reason}${waitsOn ? ` on ${waitsOn.join(', ')}` : ''}${escalations.length ? `; escalated as ${escalations.join(', ')}` : ''}): ${patch}`],
   commits: () => [],
 };
 export const reasons = stop => Object.entries(stop.show)

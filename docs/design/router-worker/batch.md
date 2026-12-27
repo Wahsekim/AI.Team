@@ -30,7 +30,7 @@ node kit/scripts/rw-batch.mjs outside --reviewer R --transcript <agent-*.jsonl> 
 R is `security`, `architect` or `code`; no periodic review for `code`.
 Exit 0 done, 1 usage, 2 refused, or: a batch in review (`after`, `settle`), a
 report refused or a review not obtained (`review`, `periodic`, `outside`), a
-ticket's work still in the tree (`left`), a stop (`close`, `finish`). No model, no network.
+ticket's work still in the tree (`left`, `abort`), a stop (`close`, `finish`). No model, no network.
 
 ## The order of a batch
 
@@ -188,8 +188,8 @@ a later batch.
 | `HOOK_SAW_NO_WORKER`, `VERIFICATION_FAILED`, `TICKET_FILES_CHANGED_BY_COMMANDS`, `ENTRIES_NOT_READ`, `CHECK_RUNS_MISSING`, `HOOKS_CHANGED`, `HOOKS_WRITTEN`, `BOUNDARY_CHANGED`, `PRODUCT_HEAD_MOVED`, `PRODUCT_BRANCH_CHANGED`, `GUARDIAN_NOT_CLEAN` | all held |
 
 **All held**: the kit commits nothing of the batch, and the batch is not put
-in review. Run `abort`, then `left`, then `settle METER.json --run <run id>`:
-the next `before` waits for that settlement. The same three steps settle a
+in review. Run `abort`, then `settle METER.json --run <run id>`:
+the next `before` waits for that settlement. The same two steps settle a
 batch given up after `after` passed. Only what belongs to no ticket
 may then be committed by hand. After `HOOKS_CHANGED` or `HOOKS_WRITTEN`, inspect the
 folder Git runs hooks from and remove every hook the batch added or changed
@@ -307,7 +307,7 @@ the write boundary, releases the lock and removes the batch record; it refuses
 while a ticket's work is in the tree: run `after`, or add `--not-closed`.
 On a batch `after` closed, it archives it and takes out of the
 work tree, as a patch under `reviews/held/<run id>/`, each ticket a review
-needed and did not pass. Then run `left` for the rest. `abort` does not know
+needed and did not pass; then it runs `left` for the rest. It does not know
 whether the engine is running. Detail:
 [Abort](batch-reference.md#abort) and
 [When the kit will not commit a batch](batch-reference.md#when-the-kit-will-not-commit-a-batch).

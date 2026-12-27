@@ -64,11 +64,11 @@ test('once a batch with a held ticket is aborted, the line that goes on no longe
   pasted(f, linesIn(run, ' finish ')[0]); assert.equal(has(f, `batches/${runId}/settlement.json`), true);
 });
 
-test('when resolve held every commit, commit is not run and cannot be asked for: abort is named, and finish settles after it', async t => {
+test('when resolve held every commit, nothing goes on unasked, and after an abort by hand finish settles and names left', async t => {
   const { f, runId } = await ready(t), head = git(f.product, 'rev-parse', 'HEAD'), high = finish(f, runId, '--review', `code=${answered(f, HIGH('T-1', 'T-2'))}`), run = finish(f, runId, ...pastsIn(high));
-  assert.equal(run.status, 2); assert.match(run.stdout, /STOPPED at resolve \(none-left\)[\s\S]*abort --instance/); assert.equal(pastIn(run), undefined);
-  const forced = finish(f, runId, '--past', `resolve:${json(f, RESOLUTION).digest.slice(7, 15)}`); assert.deepEqual([forced.status, forced.stdout], [2, '']); assert.equal(has(f, `batches/${runId}`), false);
-  const [abort] = linesIn(run, ' abort '); assert.equal(pasted(f, abort).status, 0, abort);
+  assert.equal(run.status, 2); assert.match(run.stdout, /STOPPED at resolve \(none-left\)/); assert.equal(pastIn(run), `resolve:${json(f, RESOLUTION).digest.slice(7, 15)}`);
+  const again = finish(f, runId); assert.deepEqual([again.status, pastIn(again)], [2, pastIn(run)], 'the stop stays until it is passed'); assert.equal(has(f, `batches/${runId}`), false);
+  assert.equal(cli(f, [BATCH, 'abort', '--instance', '.']).status, 0);
   const settled = finish(f, runId); assert.match(settled.stdout, /settle +done now/); assert.match(settled.stdout, /left --instance \. --run/); assert.equal(git(f.product, 'rev-parse', 'HEAD'), head);
 });
 

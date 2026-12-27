@@ -106,11 +106,10 @@ test('an abort that died between archiving the batch and clearing the team\'s ro
   codePassed(f);
   const kept = Object.fromEntries([BATCH_FILE, AFTER_FILE, LAUNCH_FILE].map(file => [file, f.read(file)])), first = abortBatch(f.common);
   assert.equal(first.errors, undefined, JSON.stringify(first.errors));
-  const ledger = f.ledger();
   for (const [file, content] of Object.entries(kept)) writeFileSync(join(f.root, file), content);
   const again = abort(f);
   assert.equal(again.status, 0, again.reason); assert.equal(again.out.runId, open.runId); assert.equal(again.out.digest, first.digest);
-  assert.deepEqual(readdirSync(join(f.root, 'batches')), [open.runId]); assert.equal(f.ledger(), ledger); over(f); assert.equal(existsSync(join(f.root, LAUNCH_FILE)), false);
+  assert.deepEqual(readdirSync(join(f.root, 'batches')), [open.runId]); assert.equal(f.ledger().match(/ARCHIVED WITHOUT COMMIT/g).length, 1); over(f); assert.equal(existsSync(join(f.root, LAUNCH_FILE)), false);
 });
 
 test('an abort that died with only the progress file left in the team\'s root is finished by a rerun', async t => {
@@ -118,10 +117,10 @@ test('an abort that died with only the progress file left in the team\'s root is
   codePassed(f);
   const progress = JSON.stringify({ runId: open.runId, commits: [] }); writeFileSync(join(f.root, PROGRESS_FILE), progress);
   const first = abortBatch(f.common); assert.equal(first.errors, undefined, JSON.stringify(first.errors));
-  const ledger = f.ledger(); writeFileSync(join(f.root, PROGRESS_FILE), progress);
+  writeFileSync(join(f.root, PROGRESS_FILE), progress);
   const again = abort(f);
   assert.equal(again.status, 0, again.reason); assert.equal(again.out.digest, first.digest);
-  assert.equal(existsSync(join(f.root, PROGRESS_FILE)), false); assert.equal(f.ledger(), ledger); over(f);
+  assert.equal(existsSync(join(f.root, PROGRESS_FILE)), false); assert.equal(f.ledger().match(/ARCHIVED WITHOUT COMMIT/g).length, 1); over(f);
 });
 
 test('an archive whose abandonment note names another run does not finish an abort', async t => {

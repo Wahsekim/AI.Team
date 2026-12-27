@@ -48,7 +48,8 @@ function cli(f, command, ...args) {
   assert.ok(run.stdout, run.stderr); return { exit: run.status, printed: JSON.parse(run.stdout) };
 }
 const given = (f, name, value) => { const path = join(f.base, name); writeFileSync(path, JSON.stringify(value)); return path; };
-const body = ({ ownerTodo, monitoring, reviewRoutes, ...rest }) => rest;
+// What left returned stands beside abort's note; in the record of after, `left` is a sealed field.
+const body = ({ ownerTodo, monitoring, reviewRoutes, ...rest }) => { if (rest.stage !== 'batch-archived-without-commit') return rest; const { left, ...note } = rest; return note; };
 
 const PATHS = ['src/app.js', 'src/list/view.js'];
 async function tripped(t) {
