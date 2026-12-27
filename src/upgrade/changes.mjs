@@ -31,7 +31,12 @@ function statusOf(root) {
 // The uncommitted paths of the instance, relative to it, each with a hash of what it holds.
 export const uncommitted = root => new Map(statusOf(root).map(([path]) => [path, hashOf(root, path)]));
 // The paths whose staged content is neither the last commit's nor the working file's: `git add` would replace it.
-const stagedApart = root => new Set(statusOf(root).filter(([, state]) => /^[^ ?!][^ ?!]$/.test(state)).map(([path]) => path));
+// A staged removal whose file stays comes as two records, `D ` and `??`.
+function stagedApart(root) {
+  const states = statusOf(root), has = test => new Set(states.filter(([, state]) => test(state)).map(([path]) => path));
+  const staged = has(state => !' ?!'.includes(state[0])), unlike = has(state => state[1] !== ' ');
+  return new Set([...staged].filter(path => unlike.has(path)));
+}
 
 export function readRecord(root) {
   try { return JSON.parse(readFileSync(join(root, RECORD), 'utf8')); } catch { return null; }
