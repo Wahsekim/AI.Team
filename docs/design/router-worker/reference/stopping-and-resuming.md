@@ -113,6 +113,41 @@ checks nothing about the work; that is the "after" command. It never releases
 another team's lock. It does not know whether the engine is running: aborting a
 batch that is being run takes its lock and its write paths away mid-run.
 
+**A batch `after` has not closed, with work in the tree.** `abort` refuses and
+changes nothing when `after` has written no record of the batch, or died and
+left only its claim, and the product work tree holds a changed path inside a
+ticket's `paths`. Once the batch record is gone nothing would say whose that
+work is. The refusal names the tickets, with at most three paths of each. A
+path that was already changed at `before` does not count, nor does a resumed
+path that still holds what `before` applied. A batch record that was changed
+since `before` cannot tell whose a path is, so it is ended without this check.
+There are two ways on:
+
+- The engine returned: run `after <engine output> --instance <instance-root>
+  --receipt`, then `abort` again. The batch is archived, and its run is counted
+  and settled.
+- The engine gave no usable output, or `after` refuses it: run `abort
+  --instance <instance-root> --not-closed "<reason>"`. The reason is one line of
+  at most 200 characters and goes into the ledger line.
+
+`abort --not-closed` ends the batch without this check. The kit saves nothing
+and does not touch the product work tree. The output names each ticket's changed
+paths, at most three of each and a count. Save that work by hand before the
+work tree is cleaned. The run is then in no ledger of runs and is not metered.
+When an `after` that died left its claim, the batch is archived, and the next
+`before` asks for its settlement. `--not-closed` is refused for a batch `after`
+closed and for a batch record that is missing or was changed. When no ticket
+path is changed it is accepted, and the output says so.
+
+When Git cannot read the state of the product repository, `abort` refuses a
+batch `after` has not closed: it cannot tell whether work is there. `abort
+--not-closed` then still ends the batch, and its output says that the work is
+not named.
+
+An `abort` that died after it archived the batch and before it cleared the
+team's root is finished by running `abort` again. It returns the note of the
+archive and makes no second one.
+
 When the write-boundary file is missing or was changed, abort still releases
 the lock and removes the record, and says the boundary was not restored: every
 subagent write and shell command is then refused until the owner rebuilds it

@@ -291,7 +291,7 @@ const oneRun = f => engineRun(f, [ticket('T-1', ['src/app.js'])], { 'src/app.js'
 const SEALED = {
   after: { stage: 'batch-closed', async run(t, prepare) { const { f, close } = await tripped(t); breakBoundary(f); prepare(f); return { f, ...close(), kept: () => f.read(AFTER_FILE) }; } },
   'abort of a closed batch': { stage: 'batch-archived-without-commit', async run(t, prepare) { const f = live(t), { result } = await oneRun(f); cli(f, 'after', given(f, 'RESULT.json', result)); breakBoundary(f); prepare(f); const done = cli(f, 'abort'); return { f, ...done, kept: () => f.read(join(ARCHIVE, done.printed.runId, 'abandoned.json')) }; } },
-  'abort of an open batch': { stage: 'batch-aborted', async run(t, prepare) { const f = live(t); await oneRun(f); breakBoundary(f); prepare(f); return { f, ...cli(f, 'abort') }; } },
+  'abort of an open batch': { stage: 'batch-aborted', async run(t, prepare) { const f = live(t); await oneRun(f); git(f.product, 'checkout', '-q', '--', '.'); breakBoundary(f); prepare(f); return { f, ...cli(f, 'abort') }; } },
   settle: { stage: 'batch-settled', async run(t, prepare) { const { f, settle } = await toSettle(t); prepare(f); return { f, ...settle(), kept: () => f.read(SETTLE_FILE) }; } },
 };
 // The sources the four commands above can record, each open before the command runs.

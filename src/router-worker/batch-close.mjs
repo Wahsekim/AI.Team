@@ -15,7 +15,7 @@ import { checkExitsOf } from './command-exit.mjs';
 import { stoppedAtLimit } from './slow-command.mjs';
 import { BATCH_FILE, LAUNCH_FILE, AFTER_FILE, RETURN_FILE, plain } from './batch-files.mjs';
 import { changedPaths, contentOf, entriesOf, hooksOf, HOOKS_FIRST } from './product-state.mjs';
-import { LEDGER, LEFT_COMMAND, ABANDON, Refusal, need, refuse, exists, readJSON, sealed, replace, openBatch } from './batch-record.mjs';
+import { LEDGER, LEFT_COMMAND, ABANDON, NOT_CLOSED, Refusal, need, refuse, exists, readJSON, sealed, replace, openBatch } from './batch-record.mjs';
 import { LIMITS_PROPOSAL, shellWord, limitsReached } from './batch-limits.mjs';
 import { HOLD_ALL, hookSeen, outcomeOf, setAsideUnpassed, inTheWay } from './batch-outcomes.mjs';
 import { failedRuns, lastRun, ending, verifyTree, retriedOf, secondPassOutside, strictReason, notRunWhy } from './batch-verify.mjs';
@@ -40,12 +40,12 @@ export function afterBatch({ teamRoot, instanceRoot, result, run = runCommands }
     if (batch.launch !== undefined) {
       let script = null; try { script = readFileSync(join(instance, LAUNCH_FILE)); } catch { /* judged below */ }
       need(script && bytesDigest(script) === batch.launch.digest && launchedAs(script, batch.args, batch.runRecord.engineDigest),
-        `${LAUNCH_FILE} is missing or is not the pinned engine with the frozen arguments: what ran may not be what was frozen. ${ABANDON}`);
+        `${LAUNCH_FILE} is missing or is not the pinned engine with the frozen arguments: what ran may not be what was frozen. ${NOT_CLOSED}`);
     }
     need(Array.isArray(batch.review?.triggers) && Array.isArray(batch.review.reviewers) && batch.review.reviewers.every(reviewer => typeof batch.reviewWrappers?.[reviewer] === 'string'),
-      `${BATCH_FILE} holds no frozen review trigger list or reviewer wrappers: an earlier kit opened it. ${ABANDON}`);
+      `${BATCH_FILE} holds no frozen review trigger list or reviewer wrappers: an earlier kit opened it. ${NOT_CLOSED}`);
     const { env, reason: envChanged, ownerStep } = declaredEnv(instance, batch);
-    if (envChanged) throw new Refusal(`${envChanged}. Nothing was changed. ${ABANDON}`, { code: ENV_CHANGED }, ownerStep);
+    if (envChanged) throw new Refusal(`${envChanged}. Nothing was changed. ${NOT_CLOSED}`, { code: ENV_CHANGED }, ownerStep);
     const earlier = readJSON(afterPath);
     need(!exists(afterPath) || earlier?.stage === 'batch-closing' || earlier?.stage !== 'batch-closed', 'This batch was already closed; finish it with: rw-batch.mjs commit --instance <instance-root>');
     // The lock is read before the close is claimed or anything is changed (review finding H2). Free (a resumed close whose earlier
