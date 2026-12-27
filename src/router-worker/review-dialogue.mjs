@@ -99,8 +99,8 @@ function complete({ instance, batch, after, kept, reviewer, keptAt }) {
   // A shared file the ticket owns is its own path, though its follower carries the edit.
   const shared = ticket => batch.tickets.filter(other => other.id !== ticket.id).flatMap(other => other.sharedPaths ?? []).filter(path => ticket.paths.some(own => overlap(own, path)));
   const changed = batch.tickets.map(ticket => ({ id: ticket.id, paths: [...new Set([...(after.tickets.find(entry => entry.id === ticket.id)?.changedPaths ?? ticket.paths), ...shared(ticket)])], resume: ticket.resume }));
-  const escalated = outcomes.length ? recordOutcomes({ instance, runId, reviewer, outcomes, tickets: changed, at }) : [];
   const findings = tickets.flatMap(item => item.findings), seen = linesOf(join(instance, FINDINGS));
+  const escalated = outcomes.length || findings.length ? recordOutcomes({ instance, runId, reviewer, outcomes, tickets: changed, findings: [...seen, ...findings], productRoot: batch.productRoot, at }) : [];
   const fresh = findings.filter(finding => !seen.some(line => line.runId === runId && line.reviewer === reviewer && line.briefAttempt === finding.briefAttempt && same(line.id, finding.id)));
   mkdirSync(join(instance, 'reviews'), { recursive: true });
   if (fresh.length) appendToLedger(join(instance, FINDINGS), fresh.map(finding => JSON.stringify({ ...finding, at }) + '\n').join(''));

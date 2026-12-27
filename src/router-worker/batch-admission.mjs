@@ -2,7 +2,7 @@ import { join, resolve } from 'node:path';
 import { digest } from '../loop/contracts.mjs';
 import { instanceOf } from './roots.mjs';
 import { limitsOf, missingLimits, LATER_LIMITS, boundLimits, GATE_PATH_OFF } from './switch.mjs';
-import { exhaustion, runSaid } from './escalations.mjs';
+import { exhaustion, overspending, spendSaid, runSaid } from './escalations.mjs';
 import { heldAt } from './review-resolve.mjs';
 import { leftAt } from './batch-left.mjs';
 import { unusedSetup, setupDigest, setupProblem, OWNER_COMMAND as SETUP_COMMAND } from './setup.mjs';
@@ -10,6 +10,7 @@ import { reviewEstimate } from './review-estimate.mjs';
 import { Refusal, need, needNone } from './refusals.mjs';
 import { checkBatch, REPLAN } from './batch-form.mjs';
 import { ARCHIVE, MODE_FILE, JOURNAL, LEDGER, exists, readJSON, plain } from './batch-files.mjs';
+import { settles } from './batch-record.mjs';
 import { declaredOf } from './declared-reasons.mjs';
 import { limitsNotConfirmed, commandsNotConfirmed, setupNotConfirmed } from './owner-step.mjs';
 import { allowanceOf, ceilingOf, nextUp } from './output-sizes.mjs';
@@ -48,12 +49,22 @@ function teamLimits(instance, profile) {
 const evidenceOf = (instance, { runId, ticket }) => [`${ARCHIVE}/${runId}/after.json (the status of ${ticket})`,
   ...(exists(join(instance, ARCHIVE, runId, 'return.json')) ? [`${ARCHIVE}/${runId}/return.json (the worker's and the checker's reports for ${ticket})`] : []),
   ...[leftAt(runId, ticket), heldAt(runId, ticket)].filter(path => exists(join(instance, path))).map(path => `${path} (the work it left)`)].join(', ');
+// What the settlement of a run holds for its ticket; null for a run marked not metered.
+function spentIn(instance, run) {
+  const settlement = readJSON(join(instance, ARCHIVE, run.runId, 'settlement.json')), entry = settles(settlement, run.runId) && settlement.tickets?.find(item => item.ticket === run.ticket);
+  return entry && Number.isSafeInteger(entry.spentTokens) ? entry.spentTokens : null;
+}
 // ADR 0010, amendment of 2026-11-27: a ticket that ran before and was not committed is replanned, not handed out again. One whose
-// runs without a commit reached the cap goes to the owner; the others carry a replan unlike the one their latest run froze.
-function checkRunsAgain(instance, tickets, ran) {
+// runs without a commit reached the cap, or spent over the token bound, goes to the owner; the others carry a replan unlike the one their latest run froze.
+function checkRunsAgain(instance, tickets, ran, { authorizationPerTicket: authorization }) {
   tickets.forEach((ticket, i) => need(!ran[i].stranger, `Ticket ${ticket.id}: continues names ${plain(ran[i].stranger)}, and no archived batch holds a ticket of that id. Name the id of the earlier ticket as its batch filed it, or leave the field out`));
-  const at = new Date().toISOString(), spent = tickets.map((ticket, i) => ({ ticket, runs: ran[i].every, entry: exhaustion({ instance, runs: ran[i].every, at }) })).filter(({ entry }) => entry);
-  need(!spent.length, `${spent.map(({ ticket, runs }) => `Ticket ${ticket.id} ran ${runs.length} times by the engine without a commit: ${runs.map(run => runSaid({ ...run, as: ticket.id })).join(', ')}`).join('; ')}. The initial run and two retries are spent. Nothing was started. The kit raised ${[...new Set(spent.map(({ entry }) => entry.id))].join(', ')} for the owner: report it and replan without the ticket; a batch without it opens. The owner reviews it and lifts it at an interactive terminal with: team-mode.mjs acknowledge <escalation id> --instance <instance-root>; then it may be filed again with a replan`, 'TICKET_ATTEMPTS_EXHAUSTED');
+  const at = new Date().toISOString(), filed = tickets.map((ticket, i) => ({ ticket, runs: ran[i].every.map(run => ({ ...run, spentTokens: spentIn(instance, run) })) }));
+  const raisedBy = check => filed.map(item => ({ ...item, entry: check({ instance, runs: item.runs, authorization, at }) })).filter(({ entry }) => entry), spent = raisedBy(exhaustion), over = raisedBy(overspending);
+  const raisedSaid = list => `Nothing was started. The kit raised ${[...new Set(list.map(({ entry }) => entry.id))].join(', ')} for the owner: report it and replan without the ticket; a batch without it opens. The owner reviews it and lifts it at an interactive terminal with: team-mode.mjs acknowledge <escalation id> --instance <instance-root>; then it may be filed again with a replan`;
+  needNone([
+    ...(spent.length ? [new Refusal(`${spent.map(({ ticket, runs }) => `Ticket ${ticket.id} ran ${runs.length} times by the engine without a commit: ${runs.map(run => runSaid({ ...run, as: ticket.id })).join(', ')}`).join('; ')}. The initial run and two retries are spent. ${raisedSaid(spent)}`, 'TICKET_ATTEMPTS_EXHAUSTED')] : []),
+    ...(over.length ? [new Refusal(`${over.map(({ ticket, runs, entry }) => `Ticket ${ticket.id} ${spendSaid({ ...entry, runs, ticket: ticket.id })}`).join('; ')}. ${raisedSaid(over)}`, 'TICKET_TOKENS_EXHAUSTED')] : []),
+  ]);
   tickets.forEach((ticket, i) => {
     const { count, runs, replan } = ran[i], last = runs.at(-1);
     need(count || ticket.replan === undefined, `Ticket ${ticket.id} carries a replan, but it never ran before in a batch the kit did not commit; a replan answers an earlier run. Leave the field out`);

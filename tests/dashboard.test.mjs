@@ -1635,11 +1635,18 @@ test('an escalation says what happened to its ticket, whatever its kind, and no 
     entry(6, { kind: 'attempts-exhausted', ticket: 6, runIds: ['rw-a', 'rw-b', 'rw-c'] }),
     5, [], { id: 'ESC-7' }, { ticket: 'T-8' }, { id: true, ticket: {} },
     entry(12, { id: 12, kind: 'second-rejection', runIds: ['rw-a', { toString: 1 }, 'rw-b'], findings: [{ ticket: 'T-0', runId: 'rw-a', reviewer: 'security', outcome: 'rejected', finding: null }, { ticket: { toString: 1 }, runId: 'rw-b', reviewer: null, outcome: 'rejected', finding: 'Second.' }] }),
+    entry(13, { kind: 'third-rejection', runIds: ['rw-a', 'rw-b', 'rw-c'] }),
+    entry(14, { kind: 'tokens-exhausted', spentTokens: 210000, boundTokens: 200000 }),
+    entry(15, { kind: 'tokens-exhausted' }),
   ])
   assert.deepEqual(todos().map(todo => [todo.id, todo.title]), [
     ['E1', 'T-1 could not be reviewed again'], ['E2', 'T-2 was rejected or could not be reviewed again'], ['E3', 'Review rejected T-3 again'],
     ['E4', 'Review rejected T-4 again'], ['E5', 'T-5 was escalated'], ['E6', '6 ran 3 times without a commit'], ['E12', 'Review rejected T-12 again'],
+    ['E13', 'Review rejected T-13 in 3 batches'], ['E14', 'T-14 spent 210000 tokens without a commit'], ['E15', 'T-15 spent ? tokens without a commit'],
   ])
+  assert.match(todos()[7].why, /^T-13 was rejected in batches rw-a, rw-b and rw-c\. /)
+  assert.match(todos()[8].why, /^T-14 spent 210000 tokens without a commit in batches rw-a and rw-b\. /)
+  assert.equal(todos()[8].blocks[1].note, 'Tickets that continue its work or depend on it')
   // A line written by hand is shown as far as it can be read: what is not a word or a number is a question mark.
   assert.match(todos()[6].why, /^T-12 \(resuming the work of T-0\) was rejected in batches rw-a and rw-b\. /, 'the resumed ticket is named even when its finding has no text')
   assert.equal(todos()[6].message, 'rw-b · ? · ? · rejected: Second.')

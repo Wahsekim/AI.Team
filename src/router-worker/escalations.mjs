@@ -1,5 +1,5 @@
 import { readFileSync, mkdirSync, lstatSync, realpathSync } from 'node:fs';
-import { join, resolve, isAbsolute, sep } from 'node:path';
+import { join, resolve, relative, isAbsolute, sep } from 'node:path';
 import { appendToLedger } from './ledger-append.mjs';
 import { digest, bytesDigest } from '../loop/contracts.mjs';
 import { instanceOf } from './roots.mjs';
@@ -8,16 +8,26 @@ import { plain } from './batch-files.mjs';
 import { byPerson, AT_TERMINAL } from './switch.mjs';
 import { savedOriginsIn } from './earlier-runs.mjs';
 
-// ADR 0011, decisions 16 and 17, with the owner's rule of 2026-11-20: a ticket rejected, or whose review was not
-// obtained, in a second batch goes to the owner; one of each counts too. It is blocked, and so is every ticket related to it;
-// the rest of the plan goes on. The owner lifts a block at an interactive terminal.
+// ADR 0011, decisions 16 and 17, with the owner's rules of 2026-11-20 and 2026-12-27: a ticket whose review was not obtained in a
+// second batch goes to the owner; one of each counts too. Two rejections go when the author objected or a finding repeats, a third
+// always. It is blocked, and so is every ticket related to it; the rest of the plan goes on. The owner lifts a block at an interactive terminal.
 export const TICKETS = 'reviews/tickets.jsonl', ESCALATIONS = 'reviews/escalations.jsonl', ACKNOWLEDGED = 'reviews/acknowledged.jsonl';
-const LEDGER = 'pm-decisions.md', KIND = { rejected: 'second-rejection', 'not-obtained': 'review-not-obtained-again', 'held-for-owner': 'held-for-owner-again' }, MIXED = 'repeated-adverse', HELD = 'held-for-owner';
-const SAID = { [KIND.rejected]: 'was rejected', [KIND['not-obtained']]: 'could not be reviewed', [KIND['held-for-owner']]: 'was held for the owner', [HELD]: 'was held for the owner', [MIXED]: 'was rejected or could not be reviewed' };
+const LEDGER = 'pm-decisions.md', KIND = { rejected: 'second-rejection', 'not-obtained': 'review-not-obtained-again', 'held-for-owner': 'held-for-owner-again' }, THIRD = 'third-rejection', MIXED = 'repeated-adverse', HELD = 'held-for-owner';
+const SAID = { [KIND.rejected]: 'was rejected', [THIRD]: 'was rejected', [KIND['not-obtained']]: 'could not be reviewed', [KIND['held-for-owner']]: 'was held for the owner', [HELD]: 'was held for the owner', [MIXED]: 'was rejected or could not be reviewed' };
 const same = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
 // A line that is not JSON is skipped: these files only grow, and one broken line must not hide the others.
 export const linesOf = path => { let text; try { text = readFileSync(path, 'utf8'); } catch { return []; } return text.split('\n').filter(Boolean).map(line => { try { return JSON.parse(line); } catch { return null; } }).filter(Boolean); };
 const append = (path, rows) => { if (rows.length) appendToLedger(path, rows.map(row => JSON.stringify(row) + '\n').join('')); };
+
+const contested = finding => finding.contested !== undefined || ['withdrawn', 'lowered', 'escalated'].includes(finding.result) || finding.raisedIn === 'second-answer';
+const fileIn = (productRoot, file) => relative(productRoot, resolve(productRoot, String(file).replace(/:\d+$/, '')));
+// Whether two rejections go to the owner. `own`: the finding lines of their tickets in the two batches. A rejection without one was
+// written before findings were kept: it proves neither case, and escalates.
+function secondCounts({ adverse, own, productRoot }) {
+  if (own.some(contested) || adverse.some(line => !own.some(finding => finding.runId === line.runId && finding.reviewer === line.reviewer && same(finding.ticket, line.ticket)))) return true;
+  const first = own.filter(finding => finding.runId === adverse[0].runId), second = own.filter(finding => finding.runId !== adverse[0].runId);
+  return second.some(finding => first.some(earlier => same(earlier.rule, finding.rule) && fileIn(productRoot, earlier.file) === fileIn(productRoot, finding.file)));
+}
 
 // Appends a reviewer's final outcome for each ticket of a run, with the saved work it resumed, and returns the escalations it
 // raised. A line already there is not written again, so a judgment that died half-way is judged again without counting twice.
@@ -25,28 +35,34 @@ const append = (path, rows) => { if (rows.length) appendToLedger(path, rows.map(
 // acknowledgement covers the findings its escalation named: a hold by a reviewer the escalation does not name writes it again
 // under its id, and only an acknowledgement of it as it then stands lifts it.
 // `outcomes`: [{ ticket, outcome: 'rejected'|'held-for-owner'|'not-obtained', finding }]; `tickets`: [{ id, paths, resume }], the paths each
-// changed and the resume its batch record froze.
-export function recordOutcomes({ instance, runId, reviewer, outcomes, tickets, at }) {
+// changed and the resume its batch record froze; `findings`: the finding lines of every batch, this review's included.
+export function recordOutcomes({ instance, runId, reviewer, outcomes, tickets, findings = [], productRoot, at }) {
   mkdirSync(join(instance, 'reviews'), { recursive: true });
   const seen = linesOf(join(instance, TICKETS)), entryOf = ticket => tickets.find(entry => same(entry.id, ticket)), originsOf = savedOriginsIn(instance);
   const fresh = outcomes.filter(entry => !seen.some(line => same(line.ticket, entry.ticket) && line.runId === runId && line.reviewer === reviewer))
     .map(({ ticket, outcome, finding }) => { const from = originsOf(entryOf(ticket)?.resume)[0] ?? null; return { ticket, runId, reviewer, outcome, finding, ...(from ? { resumedFrom: from } : {}), at }; });
   append(join(instance, TICKETS), fresh);
   const all = [...seen, ...fresh], known = linesOf(join(instance, ESCALATIONS)), raised = [];
-  const names = entry => entry?.findings?.some(item => item.runId === runId && item.reviewer === reviewer);
-  for (const { ticket, outcome } of outcomes) {
+  const names = (entry, by) => entry?.findings?.some(item => item.runId === runId && item.reviewer === by);
+  // An objection can be finalized after another reviewer's rejection of the ticket, which it then makes count.
+  const late = findings.filter(line => line.runId === runId && line.reviewer === reviewer && contested(line) && !outcomes.some(entry => same(entry.ticket, line.ticket)))
+    .map(finding => all.findLast(line => line.runId === runId && same(line.ticket, finding.ticket))).filter(Boolean);
+  const judged = [...outcomes.map(entry => ({ ...entry, reviewer })), ...late];
+  for (const { ticket, outcome, reviewer: by } of judged) {
     const ids = chainOf(all, ticket);
     // A second time is a second batch: two reviewers rejecting the same ticket in one batch is one rejection.
     const adverse = all.filter(line => ids.some(id => same(line.ticket, id))), runIds = [...new Set(adverse.map(line => line.runId))], kinds = new Set(adverse.map(line => line.outcome));
     const id = escalationId(ticket, runId), standing = [...known, ...raised].findLast(entry => same(entry.id, id));
-    if ((runIds.length < 2 && outcome !== HELD) || names(standing) || (standing && outcome !== HELD)) continue;
-    raised.push({ id, kind: runIds.length < 2 ? HELD : kinds.size > 1 ? MIXED : KIND[[...kinds][0]], ticket, reviewer, runIds, paths: entryOf(ticket)?.paths ?? [],
+    if ((runIds.length < 2 && outcome !== HELD) || names(standing, by) || (standing && outcome !== HELD)) continue;
+    const rejections = kinds.size === 1 && kinds.has('rejected') ? runIds.length : 0;
+    if (rejections === 2 && !secondCounts({ adverse, productRoot, own: findings.filter(line => runIds.includes(line.runId) && ids.some(id => same(line.ticket, id))) })) continue;
+    raised.push({ id, kind: runIds.length < 2 ? HELD : kinds.size > 1 ? MIXED : rejections > 2 ? THIRD : KIND[[...kinds][0]], ticket, reviewer: by, runIds, paths: entryOf(ticket)?.paths ?? [],
       findings: adverse.map(line => ({ ticket: line.ticket, runId: line.runId, reviewer: line.reviewer, outcome: line.outcome, finding: line.finding })), at });
   }
   append(join(instance, ESCALATIONS), raised);
   // A line lost to a stop after the escalation was written is written by the next run of the same finalization.
   const ledger = exists(join(instance, LEDGER)) ? readFileSync(join(instance, LEDGER), 'utf8') : '';
-  const owed = standingOf([...known, ...raised]).filter(entry => names(entry) && outcomes.some(item => same(item.ticket, entry.ticket))).map(escalatedLine).filter(line => !ledger.includes(line));
+  const owed = standingOf([...known, ...raised]).filter(entry => judged.some(item => same(item.ticket, entry.ticket) && names(entry, item.reviewer))).map(escalatedLine).filter(line => !ledger.includes(line));
   if (owed.length) appendToLedger(join(instance, LEDGER), owed.join(''));
   return raised;
 }
@@ -84,7 +100,8 @@ export const numberedEscalations = instance => { const lifted = liftedIn(instanc
 
 // decisions/0008: a ticket runs at most three times, the initial run and two retries.
 const MAX_UNCOMMITTED_RUNS = 3;
-const EXHAUSTED = 'attempts-exhausted';
+// ADR 0011, amendment of 2026-12-27: how many times its authorization a ticket's runs without a commit may spend in all.
+const TOKEN_FACTOR = 2;
 // Why a run was not committed, as far as its archive tells: the ticket's own check, or the findings of its batch.
 const notPassed = run => run.ticketFiles === 'failed' ? 'its check passed; the kit\'s check of its files failed' : run.waitsOn ? `its check passed; it builds on ${run.waitsOn.join(', ')}, which was not delivered` : 'did not pass its check';
 export const runSaid = run => `${run.runId}${same(run.ticket, run.as ?? run.ticket) ? '' : ` as ${run.ticket}`} (${run.status === 'passed' ? `passed${run.findings?.length ? `; batch findings: ${run.findings.join(', ')}` : ', not committed'}` : notPassed(run)})`;
@@ -95,13 +112,24 @@ export const runSaid = run => `${run.runId}${same(run.ticket, run.as ?? run.tick
 // `runs`: the ticket's earlier runs, oldest first. Returns the open escalation, written once, or null.
 export function exhaustion({ instance, runs, at }) {
   if (runs.length < MAX_UNCOMMITTED_RUNS) return null;
+  return raiseSpent({ instance, runs, at, kind: 'attempts-exhausted', mark: 'exhausted', said: ticket => `ran ${runs.length} times by the engine without a commit: ${runs.map(run => runSaid({ ...run, as: ticket })).join(', ')}. The initial run and two retries are spent` });
+}
+// As `exhaustion`, for the tokens the settlements of those runs hold. `runs`: each with its `spentTokens`, null when it was not
+// metered; `authorization`: the authorizationPerTicket in force. Returns the open escalation, or null.
+export function overspending({ instance, runs, authorization, at }) {
+  const spentTokens = runs.reduce((sum, run) => sum + (run.spentTokens ?? 0), 0), boundTokens = TOKEN_FACTOR * authorization;
+  if (spentTokens <= boundTokens) return null;
+  return raiseSpent({ instance, runs, at, kind: 'tokens-exhausted', mark: 'tokens', more: { spentTokens, boundTokens }, said: ticket => spendSaid({ runs, ticket, spentTokens, boundTokens }) });
+}
+export const spendSaid = ({ runs, ticket, spentTokens, boundTokens }) => `spent ${spentTokens} tokens in ${runs.length} run(s) by the engine without a commit, over the bound of ${boundTokens} (${TOKEN_FACTOR} times authorizationPerTicket): ${runs.map(run => `${run.runId}${same(run.ticket, ticket) ? '' : ` as ${run.ticket}`} (${run.spentTokens ?? 'not metered'})`).join(', ')}`;
+function raiseSpent({ instance, runs, at, kind, mark, said, more = {} }) {
   const last = runs.at(-1), runIds = runs.map(run => run.runId);
-  const known = linesOf(join(instance, ESCALATIONS)), id = `ESC-${last.ticket}-exhausted-${last.runId}`, raised = known.find(entry => same(entry.id, id));
+  const known = linesOf(join(instance, ESCALATIONS)), id = `ESC-${last.ticket}-${mark}-${last.runId}`, raised = known.find(entry => same(entry.id, id));
   if (raised) return liftedIn(instance)(raised) ? null : raised;
-  const entry = { id, kind: EXHAUSTED, ticket: last.ticket, tickets: [...new Set(runs.map(run => run.ticket))], runIds, paths: [], at };
+  const entry = { id, kind, ticket: last.ticket, tickets: [...new Set(runs.map(run => run.ticket))], runIds, ...more, paths: [], at };
   mkdirSync(join(instance, 'reviews'), { recursive: true });
   append(join(instance, ESCALATIONS), [entry]);
-  appendToLedger(join(instance, LEDGER), `${at.slice(0, 10)} ESCALATED ${id}: ticket ${entry.ticket} ran ${runs.length} times by the engine without a commit: ${runs.map(run => runSaid({ ...run, as: entry.ticket })).join(', ')}. The initial run and two retries are spent; it, a ticket that continues or resumes its work and every ticket that depends on it are blocked until the owner reviews it and runs: team-mode.mjs acknowledge ${id} --instance <instance-root>. Then it may be filed again with a replan, and a further run without a commit escalates it again. Other tickets go on.\n`);
+  appendToLedger(join(instance, LEDGER), `${at.slice(0, 10)} ESCALATED ${id}: ticket ${entry.ticket} ${said(entry.ticket)}; it, a ticket that continues or resumes its work and every ticket that depends on it are blocked until the owner reviews it and runs: team-mode.mjs acknowledge ${id} --instance <instance-root>. Then it may be filed again with a replan, and a further run without a commit escalates it again. Other tickets go on.\n`);
   return entry;
 }
 

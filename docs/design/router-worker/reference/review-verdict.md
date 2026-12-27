@@ -212,9 +212,15 @@ offline on transcript fixtures.
   of 2026-11-26, "a rejection counts with the work it resumes"). Paths count for
   nothing: a line written with `paths` and no `resumedFrom` counts by its id
   only. A ticket with adverse outcomes in
-  two distinct batches is escalated, whether they are two rejections, two
-  reviews not obtained, or one of each (PM decision of 2026-11-22): `{id:
-  "ESC-<ticket>-<run>", kind: "second-rejection"|"review-not-obtained-again"|"repeated-adverse",
+  two distinct batches is escalated when they are two
+  reviews not obtained, or one of each (PM decision of 2026-11-22). Two
+  rejections are escalated (owner rule of 2026-12-27) when a finding of either
+  batch was contested, when the second batch repeats a finding of the first
+  (the same rule and the same file, compared as a path under the product root
+  without a trailing `:<line>`), or when a rejection has no line in
+  `reviews/findings.jsonl`, as before findings were kept. Otherwise the ticket
+  is held and may be filed again. A third rejection is always escalated: `{id:
+  "ESC-<ticket>-<run>", kind: "second-rejection"|"third-rejection"|"review-not-obtained-again"|"repeated-adverse",
   ticket, reviewer, runIds, paths, findings: [{ticket, runId, reviewer, outcome,
   finding}], at}` (`paths`: the paths the ticket changed in that batch, which
   are the paths of its held patch; `findings` name each line counted, under
@@ -222,7 +228,8 @@ offline on transcript fixtures.
   which names the other ids (`ticket <id> (resuming the work of <other id>)`), and
   the verdict's `escalated` list. Two reviewers rejecting the same ticket in one
   batch count once. A ticket whose runs without a commit reach the cap is escalated by
-  `before` with the kind `attempts-exhausted` (see "Earlier runs of a ticket").
+  `before` with the kind `attempts-exhausted`, and one whose settled runs spent
+  too much with `tokens-exhausted` (see "Earlier runs of a ticket").
 - **What an escalation blocks** (owner rule of 2026-11-20: report to the human,
   block what is related, replan the rest). "before" refuses a batch that holds
   the escalated ticket, a ticket whose paths overlap the escalated ticket's

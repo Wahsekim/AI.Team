@@ -129,7 +129,7 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
     const plans = resumes.map(resume => resume?.plan ?? null), resumedPaths = plans.flatMap(plan => plan?.paths ?? []);
     const runsOf = earlierRuns(instance, archivedRecords), ran = batch.tickets.map((ticket, i) => runsOf(ticket, plans[i])), dropped = originDropped(batch.tickets, ran);
     need(!dropped, dropped?.reason, dropped?.code);
-    checkRunsAgain(instance, batch.tickets, ran);
+    checkRunsAgain(instance, batch.tickets, ran, limits);
     const unseen = resumedPaths.length ? hiddenFromGit(productRoot, resumedPaths) : [];
     need(!unseen.length, `A resumed patch changes ${plain(unseen[0])}, which Git is told not to look at (assume-unchanged or skip-worktree): what the work tree holds there is not what Git reports. Clear it with: git update-index --no-assume-unchanged --no-skip-worktree -- <path>`);
     const gitCommands = batch.tickets.map(gitCommandsOf);

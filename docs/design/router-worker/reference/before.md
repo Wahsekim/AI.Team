@@ -123,7 +123,8 @@ budget per ticket. Those come from the team.
    are then read again: with the lock held, no mode switch and no change of
    limits can run. Each ticket's `resume` patch is checked, and its earlier
    runs are counted (below): a ticket at the cap is escalated and refused with
-   `TICKET_ATTEMPTS_EXHAUSTED`, and a ticket that ran before needs a `replan`.
+   `TICKET_ATTEMPTS_EXHAUSTED`, one over the token bound with
+   `TICKET_TOKENS_EXHAUSTED`, and a ticket that ran before needs a `replan`.
 5. **The engine's arguments are built and frozen**:
 
    | Argument | Value |
@@ -383,6 +384,16 @@ a `replan`, and its next run without a commit escalates it again under a new
 id.
 The cap is a constant of the kit, not a limit of `profiles/team-mode.json`;
 the attempts inside one engine run (`attemptsPerTicket`) are another count.
+
+**The token bound** (owner rule of 2026-12-27). The same earlier runs are summed
+by the `spentTokens` their settlements hold for the ticket. A sum over twice the
+`authorizationPerTicket` in force is refused with `TICKET_TOKENS_EXHAUSTED` and
+escalated as the cap is, with the id `ESC-<ticket>-tokens-<latest run>`, the kind
+`tokens-exhausted`, and the sum and the bound as `spentTokens` and
+`boundTokens`. A run marked not metered counts for nothing and is named as such.
+Reviewer calls are not in the sum. A ticket at both limits gets both
+escalations at once. The factor of two is a constant of the kit.
+
 Each archive's batch record is read once, its `after.json`, `commit.json` and
 `commits.json` once each, with no Git call; the digest of saved patches is read
 only for a `resume` outside `left/` and `reviews/held/`.

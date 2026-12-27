@@ -2,7 +2,7 @@
 // a ticket runs at most three times without a commit (the initial run and two retries) before it goes to the owner.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { copyFileSync, mkdirSync, existsSync } from 'node:fs';
+import { copyFileSync, mkdirSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { abortBatch } from '../src/router-worker/batch-abort.mjs';
 import { BATCH_FILE } from '../src/router-worker/batch-files.mjs';
@@ -11,7 +11,7 @@ import { saveLeftWork } from '../src/router-worker/batch-left.mjs';
 import { proposeAcknowledge, acknowledgeEscalation } from '../src/router-worker/escalations.mjs';
 import { compile } from '../src/router-worker/compile.mjs';
 import { RULES_NOTE } from '../src/router-worker/worker-rules.mjs';
-import { bytesDigest } from '../src/loop/contracts.mjs';
+import { digest, bytesDigest } from '../src/loop/contracts.mjs';
 import { git } from './fixtures/router-worker/standing-team.mjs';
 import { inputFixture } from './fixtures/router-worker/input.mjs';
 import { ticket, live, runBatch, batchOf, edits, checker, refusal, codeReviewed } from './fixtures/router-worker/review.mjs';
@@ -210,4 +210,44 @@ test('the briefs of a ticket that never ran are the briefs the kit wrote before 
   assert.deepEqual({ exec: bytesDigest(withoutRules(renderedBriefs.exec)), check: bytesDigest(withoutRules(renderedBriefs.check)) }, {
     exec: 'sha256:51c0ee1cd8f642fb3619202f0edc5c14d1ae2551f3166b5cfdbcd3fbaad9c310', check: 'sha256:989c2dc5d9ef82e8a6f918127ca3541e20e32c93e988569f02991049866fdf01' });
   for (const brief of Object.values(renderedBriefs)) assert.doesNotMatch(brief, /ranBefore|replan/);
+});
+
+// The settlement of an archived run as settle seals it, with what the meter read for its tickets.
+const spend = (f, runId, tokens) => {
+  const path = join(f.root, 'batches', runId, 'settlement.json'), { digest: _, reason, ...marked } = JSON.parse(readFileSync(path, 'utf8'));
+  const body = { ...marked, stage: 'batch-settled', tickets: Object.entries(tokens).map(([id, spentTokens]) => ({ ticket: id, spentTokens })) };
+  writeFileSync(path, JSON.stringify({ ...body, digest: digest(body) }));
+};
+const bound = f => 2 * JSON.parse(f.read('profiles/team-mode.json')).limits.authorizationPerTicket;
+
+test('a ticket whose settled runs spent more than twice its authorization goes to the owner, under its id or one that continues it, and again after one more run', async t => {
+  const f = live(t), limit = bound(f);
+  const r1 = (await ran(f, [ticket('US-01', ['src/list/a.js']), ticket('US-05', ['src/list/e.js'])], ['src/list/a.js', 'src/list/e.js'])).open.runId;
+  const r2 = (await ran(f, [ticket('US-02', ['src/list/a.js'], { continues: 'US-01', replan: replan(1) })], ['src/list/a.js'])).open.runId;
+  const next = n => batchOf(ticket('US-02', ['src/list/a.js'], { replan: replan(n) }));
+  const opens = async (batch, why) => { const opened = await f.before(batch); assert.equal(opened.errors, undefined, `${why}: ${JSON.stringify(opened.errors)}`); assert.equal(abortBatch(f.common).errors, undefined); };
+  spend(f, r1, { 'US-01': limit - 1000, 'US-05': limit });
+  await opens(next(2), 'a run marked not metered counts for nothing');
+  spend(f, r2, { 'US-02': 1000 });
+  await opens(next(2), 'twice the authorization is not over it');
+
+  spend(f, r2, { 'US-02': 1001 });
+  const over = refusal(await f.before(next(2)));
+  assert.equal(over?.code, 'TICKET_TOKENS_EXHAUSTED');
+  assert.ok(over.reason.includes(`US-02 spent ${limit + 1} tokens`) && over.reason.includes(`bound of ${limit}`), over.reason);
+  assert.equal(existsSync(join(f.root, BATCH_FILE)), false);
+  const [escalation] = f.lines('reviews/escalations.jsonl');
+  assert.deepEqual([escalation.kind, escalation.ticket, escalation.tickets, escalation.runIds, escalation.paths, escalation.spentTokens, escalation.boundTokens], ['tokens-exhausted', 'US-02', ['US-01', 'US-02'], [r1, r2], [], limit + 1, limit]);
+  assert.ok(over.reason.includes(escalation.id)); assert.match(f.ledger(), new RegExp(`ESCALATED ${escalation.id}: ticket US-02 spent ${limit + 1} tokens.*team-mode\\.mjs acknowledge ${escalation.id}`));
+  assert.equal(refusal(await f.before(batchOf(ticket('US-01', ['src/list/a.js'], { replan: replan(2) }))))?.code, 'TICKET_ESCALATED', 'the id it continues is blocked too');
+  await opens(batchOf(ticket('US-09', ['src/list/a.js'])), 'a ticket that only shares the file goes on');
+
+  const proposal = proposeAcknowledge({ ...f.common, id: escalation.id });
+  assert.equal(acknowledgeEscalation({ ...f.common, id: escalation.id, confirm: proposal.digest, atTerminal: true }).errors, undefined);
+  const r3 = (await ran(f, [ticket('US-02', ['src/list/a.js'], { replan: replan(2) })], ['src/list/a.js'])).open.runId;
+  // The third run reaches the cap of runs as well: the owner sees both at once.
+  const both = await f.before(next(3));
+  assert.deepEqual(both.errors?.map(error => error.code), ['TICKET_ATTEMPTS_EXHAUSTED', 'TICKET_TOKENS_EXHAUSTED']);
+  assert.ok(both.errors[1].reason.includes(`${r3} (not metered)`), both.errors[1].reason);
+  assert.deepEqual(f.lines('reviews/escalations.jsonl').slice(1).map(line => [line.kind, line.runIds]), [['attempts-exhausted', [r1, r2, r3]], ['tokens-exhausted', [r1, r2, r3]]]);
 });

@@ -491,6 +491,24 @@ process.stdout.write(JSON.stringify(acknowledgeEscalation(${JSON.stringify({ ...
   assert.equal((await f.before(batchOf(ticket('US-02', ['src/authz.js'], { replan: replanOf(2) })))).errors, undefined, 'the owner lifted the block');
 });
 
+test('a ticket rejected in a second batch for a new finding is held and may be filed again; its third rejection goes to the owner', async t => {
+  const f = live(t), discard = () => { git(f.product, 'checkout', '-q', '--', '.'); git(f.product, 'clean', '-fdq'); };
+  const reject = async (rule, extra = {}) => {
+    const { open } = await runBatch(f, [ticket('US-02', ['src/authz.js'], extra)], edits(['src/authz.js']));
+    codePassed(f);
+    const made = f.brief('security'); f.judge('security', transcriptOf(f, made, { report: failing(reportOf(made), 'US-02', rule) }));
+    assert.equal(f.resolve().errors, undefined);
+    const committed = f.commit(); assert.equal(committed.errors, undefined, JSON.stringify(committed.errors));
+    discard(); assert.equal(markNotMetered({ ...f.common, reason: 'not measured in this test', runId: open.runId }).errors, undefined);
+    return { runId: open.runId, held: committed.held.map(entry => entry.ticket) };
+  };
+  const one = await reject('kit.sec.secret-in-code'), two = await reject('kit.sec.access-check', { replan: replanOf(1) });
+  assert.deepEqual([two.held, f.lines('reviews/escalations.jsonl')], [['US-02'], []]);
+  const three = await reject('kit.sec.untrusted-input', { replan: replanOf(2) }), [escalation] = f.lines('reviews/escalations.jsonl');
+  assert.deepEqual([escalation?.kind, escalation?.ticket, escalation?.runIds], ['third-rejection', 'US-02', [one.runId, two.runId, three.runId]]);
+  assert.equal(refusal(await f.before(batchOf(ticket('US-02', ['src/authz.js'], { replan: replanOf(3) }))))?.code, 'TICKET_ESCALATED');
+});
+
 test('a rejected ticket filed again under another id with its held patch as resume is escalated at the second rejection, naming both ids', async t => {
   const f = live(t), discard = () => { git(f.product, 'checkout', '-q', '--', '.'); git(f.product, 'clean', '-fdq'); };
   const reject = async (item, text) => {
@@ -540,6 +558,67 @@ test('two adverse outcomes of one ticket in two batches escalate, mixed or not',
   assert.equal(mixed?.kind, 'repeated-adverse'); assert.deepEqual(mixed.runIds, ['r1', 'r2']);
   outcome('r1', 'T-3', 'not-obtained', ['src/b.js']); assert.equal(outcome('r3', 'T-3', 'not-obtained', ['src/b.js'])[0]?.kind, 'review-not-obtained-again');
   assert.match(readFileSync(join(instance, 'pm-decisions.md'), 'utf8'), /ESCALATED ESC-T-2-r2: ticket T-2 was rejected or could not be reviewed in batches r1 and r2/);
+});
+
+// Batches of one team, each with the finding lines its reviews keep beside the outcomes; `round` returns the kinds it raised.
+const roundsIn = t => {
+  const { instance } = escalationsIn(), kept = []; t.after(() => rmSync(instance, { recursive: true, force: true }));
+  const round = (runId, ticket, found, { reviewer = 'security', outcome = 'rejected', resume } = {}) => {
+    const own = found.map((finding, i) => ({ runId, reviewer, briefAttempt: 1, ticket, id: `S-${ticket}-${i + 1}`, rule: 'kit.sec.secret-in-code', file: 'src/a.js', line: 1, summary: 'x', result: 'accepted-by-author', ...finding }));
+    const raised = recordOutcomes({ instance, runId, reviewer, outcomes: outcome === 'passed' ? [] : [{ ticket, outcome, finding: 'x' }], tickets: [{ id: ticket, paths: ['src/a.js'], resume }], findings: [...kept, ...own], productRoot: '/work/product', at: '2026-12-27T10:00:00.000Z' });
+    kept.push(...own);
+    return raised.map(entry => entry.kind);
+  };
+  return { instance, round };
+};
+const ELSEWHERE = { rule: 'kit.sec.access-check', file: 'src/b.js' };
+
+test('a second rejection for a new finding the author accepts does not escalate; the third rejection does, whatever its cause', t => {
+  for (const [why, found] of [['another rule and file', ELSEWHERE], ['another rule in the same file', { ...ELSEWHERE, file: 'src/a.js' }], ['the same rule in another file', { file: 'src/b.js' }],
+    ['a bare file name is not the longer path that ends with it', { file: 'a.js' }]]) {
+    const { instance, round } = roundsIn(t);
+    assert.deepEqual(round('r1', 'T-1', [{}]), [], why);
+    assert.deepEqual(round('r2', 'T-1', [found]), [], why);
+    assert.deepEqual(blockedTickets({ instance, tickets: [{ id: 'T-1', paths: ['src/a.js'] }], archived: [] }), [], why);
+    assert.deepEqual(round('r3', 'T-1', [{ rule: 'kit.sec.dependency', file: 'src/c.js' }]), ['third-rejection'], why);
+    assert.deepEqual(blockedTickets({ instance, tickets: [{ id: 'T-1', paths: ['lib/x.js'] }, { id: 'T-2', paths: ['src/a.js'] }], archived: [] }).map(entry => [entry.ticket, entry.escalation]), [['T-1', 'ESC-T-1-r3'], ['T-2', 'ESC-T-1-r3']], why);
+    assert.match(ledgerOf(instance), /ESCALATED ESC-T-1-r3: ticket T-1 was rejected in batches r1 and r2 and r3;/, why);
+    assert.deepEqual(round('r4', 'T-1', [{ rule: 'kit.sec.untrusted-input', file: 'src/d.js' }]), ['third-rejection'], `${why}: a rejection after the third escalates again`);
+  }
+});
+
+test('a second rejection that repeats a finding of the first escalates, whichever reviewer raised it and however its file is written', t => {
+  for (const [first, second] of [['src/a.js', 'src/a.js'], ['./src/a.js', 'src/a.js'], ['src/a.js', '/work/product/src/a.js'], ['/work/product/src/a.js', './src//a.js'],
+    ['src/a.js:12', 'src/a.js']]) {
+    const { round } = roundsIn(t);
+    round('r1', 'T-1', [{ file: first }]);
+    assert.deepEqual(round('r2', 't-1', [ELSEWHERE, { file: second }], { reviewer: 'architect' }), ['second-rejection'], `${first}, then ${second}`);
+  }
+  const { instance, round } = roundsIn(t);
+  round('r1', 'T-1', [{}]);
+  assert.deepEqual(round('r2', 'T-5', [{}], { resume: resumeOf(instance, hold(instance, 'reviews/held/r1/T-1.patch', 'patch of T-1\n')) }), ['second-rejection'], 'the finding of the ticket whose work it resumes');
+});
+
+test('a second rejection escalates when the author contested a finding in either batch, also one of a review that then passed the ticket', t => {
+  const contested = [{ contested: 'kept' }, { contested: 'unanswered' }, { result: 'withdrawn' }, { result: 'lowered' }, { result: 'escalated' }, { raisedIn: 'second-answer' }];
+  for (const mark of contested) for (const [one, two] of [[mark, {}], [{}, mark]]) {
+    const { round } = roundsIn(t);
+    round('r1', 'T-1', [{ ...one }]);
+    assert.deepEqual(round('r2', 'T-1', [{ ...ELSEWHERE, ...two }]), ['second-rejection'], JSON.stringify([one, two]));
+  }
+  const { instance, round } = roundsIn(t);
+  round('r1', 'T-1', [{}]);
+  assert.deepEqual(round('r2', 'T-1', [ELSEWHERE]), []);
+  assert.deepEqual(round('r2', 'T-1', [{ rule: 'kit.arch.boundaries', result: 'withdrawn' }], { reviewer: 'architect', outcome: 'passed' }), ['second-rejection'], 'finalized after the rejection it counts for');
+  assert.match(ledgerOf(instance), /ESCALATED ESC-T-1-r2: ticket T-1 was rejected in batches r1 and r2;.*Findings named: security in r1, security in r2\./);
+});
+
+test('a second rejection escalates when either rejection kept no finding lines, as records before findings were kept', t => {
+  for (const [one, two] of [[[], [ELSEWHERE]], [[{}], []]]) {
+    const { round } = roundsIn(t);
+    round('r1', 'T-1', one);
+    assert.deepEqual(round('r2', 'T-1', two), ['second-rejection']);
+  }
 });
 
 // A held patch as resolve writes it, and the frozen resume of a ticket that names a patch of the team folder.

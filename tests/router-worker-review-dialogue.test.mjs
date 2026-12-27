@@ -2,7 +2,7 @@
 // final, once, in a step a restart finishes; the PM objects once, only to HIGH findings, with evidence the kit quotes itself.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, rmSync, readFileSync, existsSync, writeFileSync } from 'node:fs';
+import { mkdirSync, rmSync, readFileSync, existsSync, writeFileSync, appendFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { abortBatch } from '../src/router-worker/batch-abort.mjs';
@@ -10,7 +10,7 @@ import { resolveBatch, verdictsRead, RESOLUTION_FILE } from '../src/router-worke
 import { markNotMetered } from '../src/router-worker/batch-settle.mjs';
 import { proposeAcknowledge, acknowledgeEscalation } from '../src/router-worker/escalations.mjs';
 import { git } from './fixtures/router-worker/standing-team.mjs';
-import { refusal, ticket, batchOf, reportOf, failing, transcriptOf } from './fixtures/router-worker/review.mjs';
+import { refusal, ticket, batchOf, live, runBatch, edits, reportOf, failing, transcriptOf } from './fixtures/router-worker/review.mjs';
 import { sealedReview, contest, answerOf, continueWith, SECRET, BOUNDARIES } from './fixtures/router-worker/dialogue.mjs';
 
 const count = (text, line) => text.split('\n').filter(row => row.includes(line)).length;
@@ -118,6 +118,35 @@ test('a restart at each state goes on from it: briefed, provisional and objected
   const archived = JSON.parse(readFileSync(join(f.root, 'batches', open.runId, 'reviews.json'), 'utf8'));
   assert.deepEqual(archived.entries.filter(entry => entry.reviewer === 'security').at(-1).tickets.map(item => [item.id, item.verdict]), [['US-01', 'held-for-owner'], ['US-02', 'passed']]);
   assert.ok(existsSync(join(f.root, 'reviews/held', open.runId, 'US-01.patch')), 'the held ticket is saved as a patch');
+});
+
+test('an objection finalized after another reviewer rejected the ticket a second time still escalates that rejection', async t => {
+  const s = await sealedReview(t, { high: [['US-01', SECRET], ['US-02', SECRET]], code: false }), { f } = s;
+  const line = { runId: 'rw-earlier', reviewer: 'security', ticket: 'US-01', at: '2026-12-01T10:00:00.000Z' };
+  mkdirSync(join(f.root, 'reviews'), { recursive: true });
+  appendFileSync(join(f.root, 'reviews/tickets.jsonl'), JSON.stringify({ ...line, outcome: 'rejected', finding: 'x' }) + '\n');
+  appendFileSync(join(f.root, 'reviews/findings.jsonl'), JSON.stringify({ ...line, briefAttempt: 1, id: 'S-US-01-1', rule: 'kit.sec.dependency', file: 'src/other.js', line: 1, summary: 'x', result: 'accepted-by-author' }) + '\n');
+  const made = f.brief('code'), file = transcriptOf(f, made, { report: failing(reportOf(made), 'US-01', 'kit.code.correctness') });
+  assert.equal(f.judge('code', file).outcome, 'accepted');
+  const withdrawn = (reviewer, id, transcript) => {
+    const objected = s.object({ contested: [contest(id)] }, reviewer); assert.equal(objected.errors, undefined, JSON.stringify(objected.errors));
+    continueWith(transcript, objected.message, answerOf(objected, [{ id, answer: 'withdrawn', reason: 'It is a placeholder.' }]));
+    const judged = s.answer(undefined, reviewer, transcript); assert.equal(judged.outcome, 'accepted', JSON.stringify(judged));
+  };
+  withdrawn('security', 'S-US-02-1', s.transcript);
+  assert.deepEqual(f.lines('reviews/escalations.jsonl'), [], 'US-01 is rejected for a new finding nobody contested');
+  withdrawn('code', 'C-US-01-1', file);
+  assert.deepEqual(f.lines('reviews/escalations.jsonl').map(entry => [entry.kind, entry.ticket, entry.reviewer, entry.runIds]), [['second-rejection', 'US-01', 'security', ['rw-earlier', s.open.runId]]]);
+});
+
+test('abort records no outcome for a batch after did not close, nor for a closed one whose review gave no accepted report', async t => {
+  const f = live(t), opened = await f.before(batchOf(ticket('US-01', ['src/authz.js'])));
+  assert.equal(opened.errors, undefined, JSON.stringify(opened.errors));
+  assert.equal(abortBatch(f.common).errors, undefined); assert.deepEqual(f.lines('reviews/tickets.jsonl'), []);
+  const { open } = await runBatch(f, [ticket('US-01', ['src/authz.js'])], edits(['src/authz.js']));
+  f.brief('security');
+  assert.equal(abortBatch(f.common).errors, undefined); assert.deepEqual(f.lines('reviews/tickets.jsonl'), []);
+  assert.ok(existsSync(join(f.root, 'reviews/held', open.runId, 'US-01.patch')), 'the ticket is held as a patch');
 });
 
 test('abort finalizes a provisional review as unobjected', async t => {
