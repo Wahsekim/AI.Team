@@ -418,7 +418,8 @@ Only `before` can know these, because they can change after `plan-check`:
 
 The limits not being the ones the ledger binds is refused with its own code,
 `LIMITS_NOT_BOUND`, and a ticket whose runs without a commit reached the cap with
-`TICKET_ATTEMPTS_EXHAUSTED`, and a previous batch not yet merged or abandoned
+`TICKET_ATTEMPTS_EXHAUSTED`, one whose settled runs spent over the token bound
+with `TICKET_TOKENS_EXHAUSTED`, and a previous batch not yet merged or abandoned
 with `PREVIOUS_BATCH_UNDELIVERED` ("Delivery after settle"). A plan check in `refuse` mode that finds something refuses with `PLAN_CHECK_REFUSED` ("Plan checks"). `commit` and `review-brief` refuse a failed
 push-gate check with `PUSH_GATE_FAILED` ("The push-gate check"), and `after` and `commit` refuse a
 verification environment changed since `before` with `VERIFICATION_ENV_CHANGED`

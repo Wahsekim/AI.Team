@@ -2,7 +2,8 @@
 // its result, each ticket its verdict, and a finding still contested goes to the owner with its rationale.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { appendFileSync, writeFileSync, readFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { refusal, reportOf, failing, transcriptOf, findingOf } from './fixtures/router-worker/review.mjs';
 import { bytesDigest } from '../src/loop/contracts.mjs';
 import { sealedReview, contest, answerOf, continueWith, SECRET, BOUNDARIES } from './fixtures/router-worker/dialogue.mjs';
@@ -91,6 +92,28 @@ test('the PM accepts a HIGH finding first raised in the second answer with --acc
   assert.deepEqual(verdicts(s.answer(['S-US-02-1'])), [['US-01', 'passed'], ['US-02', 'rejected']]);
   assert.deepEqual(s.f.lines('reviews/escalations.jsonl'), [], 'a first rejection holds nothing for the owner');
   assert.deepEqual(s.todos(), []);
+});
+
+test('a HIGH finding first raised in the second answer is no objection to its ticket: accepted, it makes no second rejection go to the owner', async t => {
+  const before = (f, extra = {}) => {
+    const line = { runId: 'rw-earlier', reviewer: 'security', ticket: 'US-02', at: '2026-12-01T10:00:00.000Z' };
+    mkdirSync(join(f.root, 'reviews'), { recursive: true });
+    appendFileSync(join(f.root, 'reviews/tickets.jsonl'), JSON.stringify({ ...line, outcome: 'rejected', finding: 'x' }) + '\n');
+    appendFileSync(join(f.root, 'reviews/findings.jsonl'), JSON.stringify({ ...line, briefAttempt: 1, id: 'S-US-02-1', rule: 'kit.sec.dependency', file: 'src/other.js', line: 1, summary: 'x', result: 'accepted-by-author', ...extra }) + '\n');
+  };
+  await t.test('raised in the second batch', async t => {
+    const s = await sealedReview(t); before(s.f);
+    const objected = s.object({ contested: [contest('S-US-01-1')] });
+    continueWith(s.transcript, objected.message, answerOf(objected, [said('S-US-01-1', 'withdrawn')], [findingOf(reportOf(s.made), 'US-02', SECRET, 1)]));
+    assert.deepEqual(verdicts(s.answer(['S-US-02-1'])), [['US-01', 'passed'], ['US-02', 'rejected']]);
+    assert.deepEqual(s.f.lines('reviews/escalations.jsonl'), []);
+  });
+  await t.test('raised in the first batch', async t => {
+    const s = await sealedReview(t, { high: [['US-02', SECRET]] }); before(s.f, { raisedIn: 'second-answer' });
+    assert.equal(s.f.resolve().errors, undefined);
+    assert.deepEqual(s.f.lines('reviews/tickets.jsonl').map(line => [line.ticket, line.outcome]), [['US-02', 'rejected'], ['US-02', 'rejected']]);
+    assert.deepEqual(s.f.lines('reviews/escalations.jsonl'), []);
+  });
 });
 
 test('an invalid second answer, or none, leaves each contested HIGH escalated as unresolved; no other reviewer answers in its place', async t => {

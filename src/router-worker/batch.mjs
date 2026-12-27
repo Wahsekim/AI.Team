@@ -85,7 +85,7 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
     const unnamed = owed.find(entry => !entry.tickets.length);
     need(!unnamed, `Batch ${plain(unnamed?.id)} holds reviews an abort could not finalize (${unnamed?.reason}), and its archived records name no ticket: no batch opens until that cause is removed. Then run before again: it finalizes those reviews first`, 'REVIEW_NOT_FINALIZED');
     DRAFT_CHECKS.waiting({ instance, batch, archived, owed });
-    DRAFT_CHECKS.escalated({ instance, batch, archived });
+    DRAFT_CHECKS.escalated({ instance, batch, archived, records: archivedRecords });
     // Removals are judged against the archive, which a commit's record points to; a batch aborted before after is not archived.
     const lastFrozen = archivedRecords.map(({ record }) => record).filter(record => typeof record.openedAt === 'string').sort((a, b) => a.openedAt.localeCompare(b.openedAt)).at(-1)?.review;
     const review = DRAFT_CHECKS.reviewList({ instance });
@@ -129,7 +129,7 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
     const plans = resumes.map(resume => resume?.plan ?? null), resumedPaths = plans.flatMap(plan => plan?.paths ?? []);
     const runsOf = earlierRuns(instance, archivedRecords), ran = batch.tickets.map((ticket, i) => runsOf(ticket, plans[i])), dropped = originDropped(batch.tickets, ran);
     need(!dropped, dropped?.reason, dropped?.code);
-    checkRunsAgain(instance, batch.tickets, ran);
+    checkRunsAgain(instance, batch.tickets, ran, limits);
     const unseen = resumedPaths.length ? hiddenFromGit(productRoot, resumedPaths) : [];
     need(!unseen.length, `A resumed patch changes ${plain(unseen[0])}, which Git is told not to look at (assume-unchanged or skip-worktree): what the work tree holds there is not what Git reports. Clear it with: git update-index --no-assume-unchanged --no-skip-worktree -- <path>`);
     const gitCommands = batch.tickets.map(gitCommandsOf);

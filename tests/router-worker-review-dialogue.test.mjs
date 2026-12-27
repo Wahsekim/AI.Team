@@ -2,7 +2,7 @@
 // final, once, in a step a restart finishes; the PM objects once, only to HIGH findings, with evidence the kit quotes itself.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, rmSync, readFileSync, existsSync, writeFileSync } from 'node:fs';
+import { mkdirSync, rmSync, readFileSync, existsSync, writeFileSync, appendFileSync, chmodSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { abortBatch } from '../src/router-worker/batch-abort.mjs';
@@ -10,7 +10,7 @@ import { resolveBatch, verdictsRead, RESOLUTION_FILE } from '../src/router-worke
 import { markNotMetered } from '../src/router-worker/batch-settle.mjs';
 import { proposeAcknowledge, acknowledgeEscalation } from '../src/router-worker/escalations.mjs';
 import { git } from './fixtures/router-worker/standing-team.mjs';
-import { refusal, ticket, batchOf, reportOf, failing, transcriptOf } from './fixtures/router-worker/review.mjs';
+import { refusal, ticket, batchOf, live, runBatch, edits, reportOf, failing, transcriptOf } from './fixtures/router-worker/review.mjs';
 import { sealedReview, contest, answerOf, continueWith, SECRET, BOUNDARIES } from './fixtures/router-worker/dialogue.mjs';
 
 const count = (text, line) => text.split('\n').filter(row => row.includes(line)).length;
@@ -78,10 +78,10 @@ test('an objection names only HIGH findings of the sealed first answer, each onc
 
 test('a finalization that died is finished by the next command, once; an objection is refused once it has begun', async t => {
   const { f, object } = await sealedReview(t);
-  mkdirSync(join(f.root, 'reviews/findings.jsonl'), { recursive: true });
+  mkdirSync(join(f.root, 'reviews/tickets.jsonl'), { recursive: true });
   assert.ok(refusal(f.resolve()), 'the finalization stops part-way');
-  assert.deepEqual(f.lines('reviews/tickets.jsonl').map(line => line.outcome), ['rejected'], 'the history before the stop is written');
-  rmSync(join(f.root, 'reviews/findings.jsonl'), { recursive: true });
+  assert.deepEqual(f.lines('reviews/findings.jsonl').map(line => line.result), ['accepted-by-author'], 'the history before the stop is written');
+  rmSync(join(f.root, 'reviews/tickets.jsonl'), { recursive: true });
   assert.match(refusal(object({ contested: [contest('S-US-01-1')] })).reason, /was being finalized and is now final; an objection is refused once a finalization has begun/);
   assert.match(refusal(object({ contested: [contest('S-US-01-1')] })).reason, /already final/);
   assert.equal(f.resolve().errors, undefined);
@@ -118,6 +118,65 @@ test('a restart at each state goes on from it: briefed, provisional and objected
   const archived = JSON.parse(readFileSync(join(f.root, 'batches', open.runId, 'reviews.json'), 'utf8'));
   assert.deepEqual(archived.entries.filter(entry => entry.reviewer === 'security').at(-1).tickets.map(item => [item.id, item.verdict]), [['US-01', 'held-for-owner'], ['US-02', 'passed']]);
   assert.ok(existsSync(join(f.root, 'reviews/held', open.runId, 'US-01.patch')), 'the held ticket is saved as a patch');
+});
+
+test('an objection finalized after another reviewer rejected the ticket a second time still escalates that rejection', async t => {
+  const s = await sealedReview(t, { high: [['US-01', SECRET], ['US-02', SECRET]], code: false }), { f } = s;
+  const line = { runId: 'rw-earlier', reviewer: 'security', ticket: 'US-01', at: '2026-12-01T10:00:00.000Z' };
+  mkdirSync(join(f.root, 'reviews'), { recursive: true });
+  appendFileSync(join(f.root, 'reviews/tickets.jsonl'), JSON.stringify({ ...line, outcome: 'rejected', finding: 'x' }) + '\n');
+  appendFileSync(join(f.root, 'reviews/findings.jsonl'), JSON.stringify({ ...line, briefAttempt: 1, id: 'S-US-01-1', rule: 'kit.sec.dependency', file: 'src/other.js', line: 1, summary: 'x', result: 'accepted-by-author' }) + '\n');
+  const made = f.brief('code'), file = transcriptOf(f, made, { report: failing(reportOf(made), 'US-01', 'kit.code.correctness') });
+  assert.equal(f.judge('code', file).outcome, 'accepted');
+  const withdrawn = (reviewer, id, transcript) => {
+    const objected = s.object({ contested: [contest(id)] }, reviewer); assert.equal(objected.errors, undefined, JSON.stringify(objected.errors));
+    continueWith(transcript, objected.message, answerOf(objected, [{ id, answer: 'withdrawn', reason: 'It is a placeholder.' }]));
+    const judged = s.answer(undefined, reviewer, transcript); assert.equal(judged.outcome, 'accepted', JSON.stringify(judged));
+  };
+  withdrawn('security', 'S-US-02-1', s.transcript);
+  assert.deepEqual(f.lines('reviews/escalations.jsonl'), [], 'US-01 is rejected for a new finding nobody contested');
+  withdrawn('code', 'C-US-01-1', file);
+  assert.deepEqual(f.lines('reviews/escalations.jsonl').map(entry => [entry.kind, entry.ticket, entry.reviewer, entry.runIds]), [['second-rejection', 'US-01', 'security', ['rw-earlier', s.open.runId]]]);
+});
+
+test('a finalization that stops at the finding lines leaves no rejection for another reviewer to count, and the retry records both', { skip: process.getuid?.() === 0 }, async t => {
+  for (const [why, partial] of [['nothing appended', false], ['one line and a part of the next appended', true]]) await t.test(why, async t => {
+    const s = await sealedReview(t, { high: [['US-01', SECRET], ['US-02', SECRET]], code: false }), { f } = s, path = join(f.root, 'reviews/findings.jsonl');
+    const line = { runId: 'rw-earlier', reviewer: 'security', ticket: 'US-02', at: '2026-12-01T10:00:00.000Z' };
+    mkdirSync(join(f.root, 'reviews'), { recursive: true });
+    appendFileSync(join(f.root, 'reviews/tickets.jsonl'), JSON.stringify({ ...line, outcome: 'rejected', finding: 'x' }) + '\n');
+    appendFileSync(path, JSON.stringify({ ...line, briefAttempt: 1, id: 'S-US-02-1', rule: 'kit.sec.dependency', file: 'src/other.js', line: 1, summary: 'x', result: 'accepted-by-author' }) + '\n');
+    const made = f.brief('code'), file = transcriptOf(f, made, { report: failing(failing(reportOf(made), 'US-01', 'kit.code.correctness'), 'US-02', 'kit.code.correctness') });
+    assert.equal(f.judge('code', file).outcome, 'accepted');
+    const answered = (reviewer, id, transcript) => {
+      const objected = s.object({ contested: [contest(id)] }, reviewer); assert.equal(objected.errors, undefined, JSON.stringify(objected.errors));
+      continueWith(transcript, objected.message, answerOf(objected, [{ id, answer: 'withdrawn', reason: 'It is a placeholder.' }]));
+      return s.answer(undefined, reviewer, transcript);
+    };
+    chmodSync(path, 0o444);
+    try { assert.ok(refusal(answered('security', 'S-US-01-1', s.transcript)), 'the finalization stops at the finding lines'); } finally { chmodSync(path, 0o644); }
+    if (partial) {
+      const [whole, torn] = JSON.parse(f.read('rw-batch-reviews.json')).reviews.security.intent.tickets.flatMap(item => item.findings).map(finding => JSON.stringify(finding));
+      appendFileSync(path, `${whole}\n${torn.slice(0, 40)}`);
+    }
+    assert.equal(answered('code', 'C-US-01-1', file).outcome, 'accepted');
+    assert.deepEqual(f.lines('reviews/escalations.jsonl'), [], 'every rejection is for a new finding nobody contested');
+    assert.equal(f.resolve().errors, undefined);
+    assert.deepEqual(f.lines('reviews/escalations.jsonl'), []);
+    assert.deepEqual(f.lines('reviews/tickets.jsonl').map(entry => [entry.ticket, entry.reviewer]).sort(), [['US-02', 'code'], ['US-02', 'security'], ['US-02', 'security']]);
+    const kept = readFileSync(path, 'utf8').split('\n').flatMap(text => { try { return [JSON.parse(text)]; } catch { return []; } });
+    assert.deepEqual(kept.filter(entry => entry.runId === s.open.runId).map(entry => entry.id).sort(), ['C-US-01-1', 'C-US-02-1', 'S-US-01-1', 'S-US-02-1'], 'each finding is kept once');
+  });
+});
+
+test('abort records no outcome for a batch after did not close, nor for a closed one whose review gave no accepted report', async t => {
+  const f = live(t), opened = await f.before(batchOf(ticket('US-01', ['src/authz.js'])));
+  assert.equal(opened.errors, undefined, JSON.stringify(opened.errors));
+  assert.equal(abortBatch(f.common).errors, undefined); assert.deepEqual(f.lines('reviews/tickets.jsonl'), []);
+  const { open } = await runBatch(f, [ticket('US-01', ['src/authz.js'])], edits(['src/authz.js']));
+  f.brief('security');
+  assert.equal(abortBatch(f.common).errors, undefined); assert.deepEqual(f.lines('reviews/tickets.jsonl'), []);
+  assert.ok(existsSync(join(f.root, 'reviews/held', open.runId, 'US-01.patch')), 'the ticket is held as a patch');
 });
 
 test('abort finalizes a provisional review as unobjected', async t => {
@@ -187,10 +246,10 @@ test('a ticket held for the owner blocks a batch with it, with a ticket resuming
 test('a held ticket\'s block is written once with the history, however often a finalization that died is finished', async t => {
   const { f, object } = await sealedReview(t);
   assert.equal(object({ contested: [contest('S-US-01-1')] }).errors, undefined);
-  mkdirSync(join(f.root, 'reviews/findings.jsonl'), { recursive: true });
+  mkdirSync(join(f.root, 'owner-todo.json'), { recursive: true });
   assert.ok(refusal(f.noAnswer('security', 'the reviewer agent was gone')), 'the finalization stops part-way');
   assert.equal(f.lines('reviews/escalations.jsonl').length, 1, 'the block is written with the history');
-  rmSync(join(f.root, 'reviews/findings.jsonl'), { recursive: true });
+  rmSync(join(f.root, 'owner-todo.json'), { recursive: true });
   assert.equal(f.resolve().errors, undefined);
   assert.equal(f.lines('reviews/escalations.jsonl').length, 1);
   assert.equal(count(f.ledger(), 'ESCALATED '), 1);

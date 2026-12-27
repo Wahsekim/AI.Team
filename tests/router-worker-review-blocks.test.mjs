@@ -79,9 +79,9 @@ test('an acknowledgement covers the findings its escalation named: a hold by the
     assert.equal(s.f.judge('architect', transcriptOf(s.f, arch, { report: failing(reportOf(arch), 'US-01', BOUNDARIES) })).outcome, 'accepted');
     // Each finalization stops after the history; the next command finishes it.
     const dies = reviewer => {
-      mkdirSync(join(s.f.root, 'reviews/findings.jsonl'), { recursive: true });
+      mkdirSync(join(s.f.root, 'owner-todo.json'), { recursive: true });
       assert.ok(refusal(holds(s, reviewer, ids[reviewer])), `${reviewer}'s finalization stops part-way`);
-      rmSync(join(s.f.root, 'reviews/findings.jsonl'), { recursive: true });
+      rmSync(join(s.f.root, 'owner-todo.json'), { recursive: true });
     };
     dies(order[0]);
     const [first] = s.f.lines(ESCALATIONS);
