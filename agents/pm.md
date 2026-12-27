@@ -381,7 +381,9 @@ to-do closed, check the expected output where
 the to-do names one, then run `owner-todo.mjs done <number> --instance <root>`,
 for a decision with the owner's message quoted (`--quote "..." --accept` or
 `--answer <number>=<answer>`). A ticket the kit escalated
-(`reviews/escalations.jsonl`) needs no to-do: the dashboard lists it by itself.
+(`reviews/escalations.jsonl`) needs no to-do: the dashboard lists it by itself. What the owner must also
+know goes in its note: `owner-todo.mjs note <escalation id> --text "..."
+--instance <root>`.
 A batch command that says it recorded an owner to-do needs none from you; you
 record every other owner step.
 

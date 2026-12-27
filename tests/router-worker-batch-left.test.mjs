@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
+import { digest } from '../src/loop/contracts.mjs';
 import { abortBatch } from '../src/router-worker/batch-abort.mjs';
 import { markNotMetered } from '../src/router-worker/batch-settle.mjs';
 import { earlierRuns } from '../src/router-worker/earlier-runs.mjs';
@@ -309,4 +310,23 @@ test('the earlier runs frozen for a ticket are the newest twenty, oldest first, 
   for (const { id } of archived) { mkdirSync(join(instance, 'batches', id), { recursive: true }); writeFileSync(join(instance, 'batches', id, 'after.json'), JSON.stringify({ tickets: [{ id: 'US-01', status: 'not-passed' }] })); }
   const frozen = earlierRuns(instance, archived)({ id: 'US-01', paths: ['src/a.js'] });
   assert.equal(frozen.count, 25); assert.deepEqual(frozen.runs.map(run => run.runId), archived.slice(5).map(({ id }) => id));
+});
+
+test('left ends with a line for each ticket it saved or reprinted that an open escalation blocks, as before would refuse it, until the owner lifts it', async t => {
+  const f = live(t);
+  const { open } = await runBatch(f, [ticket('T-01', ['src/list/a.js']), ticket('T-02', ['src/app.js']), ticket('T-03', ['src/other.js'])], { 'src/list/a.js': '// a\n', 'src/app.js': 'export const x = 2;\n', 'src/other.js': '// o\n' }, {}, checker(1, 2, 3));
+  assert.equal(abortBatch({ ...f.common, reason: 'the batch is not run on' }).errors, undefined);
+  assert.equal(Object.hasOwn(left(f).out, 'escalated'), false);
+  const raised = (id, ticketId, paths) => ({ id, kind: 'second-rejection', ticket: ticketId, reviewer: 'security', runIds: ['rw-x', open.runId], paths, findings: [], at: '2026-11-24T17:00:00.000Z' });
+  // T-02 is blocked by the paths it shares with the escalated ticket of another batch.
+  const own = raised(`ESC-T-01-${open.runId}`, 'T-01', []), other = raised('ESC-T-77-rw-x', 'T-77', ['src/app.js']);
+  mkdirSync(join(f.root, 'reviews'), { recursive: true });
+  writeFileSync(join(f.root, 'reviews/escalations.jsonl'), [own, other].map(entry => JSON.stringify(entry) + '\n').join(''));
+  const line = (id, escalation) => `${id} has an open escalation ${escalation}: before will refuse it until the owner acknowledges at a terminal`;
+  const again = left(f);
+  assert.equal(again.status, 0, JSON.stringify(again.refused));
+  assert.deepEqual(again.out.escalated, [line('T-01', own.id), line('T-02', other.id)]);
+  assert.equal(Object.keys(again.out).at(-1), 'escalated', 'the lines end the output');
+  writeFileSync(join(f.root, 'reviews/acknowledged.jsonl'), JSON.stringify({ id: own.id, escalationDigest: digest(own), atTerminal: true }) + '\n');
+  assert.deepEqual(left(f).out.escalated, [line('T-02', other.id)]);
 });

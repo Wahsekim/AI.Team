@@ -409,7 +409,9 @@ exists. The output: `{stage:
 "left-work-saved", runId, savedAt, tickets: [{ticket, state: "patch", patch,
 by: "left"|"after"|"abort"|"resolve", also?, resume, resumeProblem?, checkOnly?} | {ticket, state:
 "in-tree", paths, problem, patch?}], outside, claimed: [{path, runId,
-ticket}], next}`. `resume` is the value to put in the ticket of the
+ticket}], next, escalated?}`. `escalated` holds one line for each ticket with a
+patch named here that `before` would refuse for an open escalation, as its own
+check tells it. `resume` is the value to put in the ticket of the
 next `BATCH.json`, or null when `before` would refuse the patch as it stands
 (`resumeProblem` says why); `next` says it in words. One ledger line, `BATCH
 <run> LEFT WORK SAVED by rw-batch.mjs left: <ticket> <patch>, ...; LEFT IN THE

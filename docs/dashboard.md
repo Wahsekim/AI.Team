@@ -229,6 +229,7 @@ records each one, and the dashboard lists them.
 node scripts/owner-todo.mjs add --instance <instance-root> < todo.json   # prints the to-do's number
 node scripts/owner-todo.mjs done <number> --instance <instance-root>
 node scripts/owner-todo.mjs list --instance <instance-root>
+node scripts/owner-todo.mjs note <escalation id> --text "<text>" --instance <instance-root>   # see "Escalations"
 ```
 
 In a two-root instance the script is `kit/scripts/owner-todo.mjs`. `add` reads
@@ -568,6 +569,24 @@ It gives what the reviewers found and the command that lifts the block,
 It leaves the page once that command has run; `owner-todo.mjs done` does not
 close it, and the script refuses the kind `escalation`.
 
+Its first step names the saved patch of the ticket, relative to the instance,
+from the newest of its batches that saved one
+(`reviews/held/<run id>/<ticket>.patch` or `left/<run id>/<ticket>.patch`).
+Each line of what the reviewers found ends with the rule and `file:line` of the
+findings that held the ticket, as `reviews/findings.jsonl` records them. What no
+record holds is left out.
+
+The PM can add a note, which the to-do shows under its steps:
+`owner-todo.mjs note <escalation id> --text "<text>" --instance <instance-root>`.
+It is one paragraph of plain text, at most 500 characters. A second call
+replaces the note and an empty text removes it. An escalation that is not open
+takes no note. The calls are kept in `reviews/escalation-notes.jsonl`, which only
+grows. Each line records how many times the owner had lifted that escalation id
+when the note was set. A note ends when the owner lifts the block: an escalation
+raised again under the same id starts without it. While
+`reviews/acknowledged.jsonl` is there and cannot be read, no note is taken or
+shown.
+
 ## Quota
 
 The band shows the 5-hour and weekly limits of the Claude subscription. It
@@ -689,6 +708,7 @@ guessing it.
 | `src/dashboard/steps.mjs` | The three steps of the batch (review, closing commit, delivery) and the step the page opens on, read off the snapshot. Pure. |
 | `src/dashboard/todo.mjs`, `scripts/owner-todo.mjs` | The owner to-do record: its check, its reader, and the command the PM writes it with. |
 | `src/dashboard/escalated.mjs` | Open escalations as owner to-dos, read from `reviews/escalations.jsonl` less `reviews/acknowledged.jsonl`. |
+| `src/dashboard/escalation-notes.mjs` | The PM's notes on open escalations, in `reviews/escalation-notes.jsonl`. |
 | `src/dashboard/render.mjs` | `render(snapshot) -> html`. Escapes every instance string. |
 | `src/dashboard/tick.mjs` | The text of a duration and of a ticking time, for the server and for the page script. Pure. |
 | `src/dashboard/strings.mjs`, `style.css`, `client.js`, `icons.mjs` | UI copy, styles, the page script (selection, first screen, to-do panel, theme, ticking times, what a reload keeps), inline icons. |

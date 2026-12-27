@@ -9,6 +9,8 @@ import { Refusal, intact, LEFT_COMMAND } from './batch-record.mjs';
 import { setAside, heldAt, savedWhole, productState, attributable, resolving, BY_HAND } from './review-resolve.mjs';
 import { resumePlan } from './batch-resume.mjs';
 import { committedIn, earlierRuns } from './earlier-runs.mjs';
+import { ticketsOf } from './batch-archive.mjs';
+import { blockedTickets } from './escalations.mjs';
 import { passedIn, needsExec } from './batch-check-only.mjs';
 
 // ADR 0010, amendment of 2026-11-26: the work an archived batch left in the product work tree is saved as one patch per
@@ -66,6 +68,14 @@ function claimsOf(instance, all, id) {
       return attributable(batch, after) ? after.tickets.filter(entry => TICKET_ID.test(entry?.id ?? '') && !committed.has(entry.id) && Array.isArray(entry.changedPaths))
         .map(entry => ({ runId, ticket: entry.id, paths: entry.changedPaths })) : [];
     });
+}
+
+// Which of the tickets `before` would refuse, were each filed again with its patch as its resume. The work is saved by now, so a
+// record that cannot be read is said here and refuses nothing.
+function escalatedLines({ instance, tickets, records }) {
+  if (!tickets.length) return [];
+  try { return blockedTickets({ instance, tickets, archived: ticketsOf(records), records }).map(entry => `${entry.ticket} has an open escalation ${plain(entry.escalation)}: before will refuse it until the owner acknowledges at a terminal`); }
+  catch (error) { return [`Whether an open escalation blocks these tickets could not be read: ${plain(error?.message ?? error)}`]; }
 }
 
 export function saveLeftWork({ teamRoot, instanceRoot, runId }) {
@@ -132,7 +142,8 @@ export function saveLeftWork({ teamRoot, instanceRoot, runId }) {
       unclaimed.length ? `These changed paths are no ticket's work and were left as they are: ${listed(unclaimed)}; commit or discard them by hand, or start the next batch as is` : ''].filter(Boolean);
     const savedAt = new Date().toISOString();
     if (now.length || stuck.length) appendToLedger(join(instance, LEDGER), `${savedAt.slice(0, 10)} BATCH ${id} LEFT WORK SAVED by rw-batch.mjs left: ${now.length ? now.map(entry => `${entry.ticket} ${entry.patch}`).join(', ') : 'nothing saved'}${stuck.length ? `; LEFT IN THE WORK TREE: ${stuck.map(kept).join(', ')}` : ''}${unclaimed.length ? `; ${unclaimed.length} path(s) of no ticket left as they are (${listed(unclaimed)})` : ''}${claimed.length ? `; ${claimed.length} path(s) of tickets of other batches left as they are (${listed(claimed.map(entry => entry.path))})` : ''}.\n`);
-    return { schemaVersion: 1, stage: 'left-work-saved', runId: id, savedAt, tickets: entries, outside: unclaimed, claimed, next: next.length ? `${next.join('. ')}.` : 'This batch left no work in the product work tree.' };
+    const escalated = escalatedLines({ instance, records: archived, tickets: entries.filter(entry => entry.patch).map(entry => ({ ...batch.tickets.find(ticket => ticket.id === entry.ticket), resume: entry.patch })) });
+    return { schemaVersion: 1, stage: 'left-work-saved', runId: id, savedAt, tickets: entries, outside: unclaimed, claimed, next: next.length ? `${next.join('. ')}.` : 'This batch left no work in the product work tree.', ...(escalated.length ? { escalated } : {}) };
   } catch (error) {
     return { errors: [{ code: 'BATCH_REFUSED', field: 'batch', reason: error instanceof Refusal ? error.message : `The left work could not be saved: ${error?.code ?? error?.message}` }] };
   } finally { if (lease) releaseLease({ productRoot, lease }); }
