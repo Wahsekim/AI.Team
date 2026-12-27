@@ -187,7 +187,8 @@ a later batch.
 
 **All held**: the kit commits nothing of the batch, and the batch is not put
 in review. Run `abort`, then `left`, then `settle METER.json --run <run id>`:
-the next `before` waits for that settlement. Only what belongs to no ticket
+the next `before` waits for that settlement. The same three steps settle a
+batch given up after `after` passed. Only what belongs to no ticket
 may then be committed by hand. After `HOOKS_CHANGED` or `HOOKS_WRITTEN`, inspect the
 folder Git runs hooks from and remove every hook the batch added or changed
 before any commit by hand.

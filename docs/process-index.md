@@ -146,7 +146,8 @@ Every append-only surface runs **slim-active + archive**:
 - Engine-emitted blocks are pasted verbatim, then rotate like everything else.
 - Router/Worker team: the kit reads only the active `pm-decisions.md` and
   `memory/pm.md`. Only the rotation command reads their archives, to finish a
-  rotation that was cut off. Rotate `pm-decisions.md` only while no
+  rotation that was cut off, and `settle` of a batch aborted without its
+  record of verdicts, to find a `REVIEW` line of that run. Rotate `pm-decisions.md` only while no
   batch is open, and keep in the active file, verbatim, the newest
   `MODE SWITCH` or `LIMITS CHANGED` line that ends in `limits sha256:...` and
   every `SETUP COMMANDS CONFIRMED` line that no later `RUNS SETUP COMMANDS`
