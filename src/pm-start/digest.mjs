@@ -63,7 +63,7 @@ export function startDigest({ collected, files, handbacks = [] }) {
     section(`Attended work since the last batch (${attended.entries.length}${shown.length < attended.entries.length ? `, the last ${shown.length} shown` : ''})`, shown.map(entry => `[${entry.number}] ${entry.title} | ${entry.ticket ?? 'no ticket'} | ${entry.status ?? 'no status'}`)); }
   const sources = [collected.escalations, collected.todos], todos = sources.flatMap(field => value(field) ?? []);
   section(`Owner to-dos and escalations open (${openCount(sources).label})`, [...unread(sources), ...todos.map(todoLine)]);
-  if (handbacks.length) section(`Helper hand-backs not read (${handbacks.length})`, ['Do not read or act on one before the owner names it in the PM session ("read helper hand-back <id>").',
+  if (handbacks.length) section(`Helper hand-backs not read (${handbacks.length})`, ['The PM reads each one now with helper.mjs --read-handback <id> and acts on it (agents/pm.md, "Helper Session").',
     ...handbacks.map(({ id, date, bytes }) => `${id} ${date}, ${bytes} bytes`)]);
 
   if (files.lifecycle !== null) { const slice = lifecycleSlice(files.lifecycle);

@@ -7,7 +7,7 @@
 // usage, 2 when the instance is not a folder, profiles/helper.json is not readable as a plugin list, the scratch folder
 // cannot be made, the hand-off is empty or cannot be kept, or claude does not start, else the exit of claude.
 // With --handback, for the helper, no session starts: the text on standard input is kept in the instance's
-// helper-handbacks folder, and the line the owner says to the PM is printed. With --read-handback, for the PM, the
+// helper-handbacks folder, and the line that names it to the PM is printed. With --read-handback, for the PM, the
 // hand-back is printed and marked read (src/helper/handback.mjs). Both exit 2 when they refuse.
 // Usage: node scripts/helper.mjs [--instance <root>] [--plugin <plugin@marketplace>]... [--scratch <folder>] [--handoff] [--print] [-- <claude arguments>]
 //        node scripts/helper.mjs [--instance <root>] --handback | --read-handback <id>

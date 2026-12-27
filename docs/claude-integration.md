@@ -124,13 +124,14 @@ PM's context of a conversation already held there. For a short question about wh
 is doing, `/btw <question>` is answered from the PM's context without entering
 its history.
 
-When a conversation with the helper settled more than one sentence can carry,
-the helper writes a hand-back of at most a page and gives you one line to say
-to the PM:
+When you decide something with the helper that the PM must know or act on, you
+do not repeat it. The helper closes the to-dos you answered, with your words
+quoted, writes a hand-back of at most a page and sends the PM session one
+message that names it:
 
 ```sh
 node scripts/helper.mjs --handback < <file>      # the helper: keeps the text, prints "read helper hand-back <id>"
-node scripts/helper.mjs --read-handback <id>     # the PM, once you said that line: prints the text and marks it read
+node scripts/helper.mjs --read-handback <id>     # the PM, on that line or at its start: prints the text and marks it read
 ```
 
 The text is refused when it is empty or over 4,000 bytes. Both commands refuse
@@ -141,15 +142,18 @@ The text is kept in
 `helper-handbacks/` in the team's folder, as `<id>.md` until it is read and as
 `<id>.read.md` after that. The first hand-back adds the folder to the team's
 `.gitignore` when no rule covers it. Nothing deletes a hand-back; you can.
-Your line in the PM session is what gives the content its authority: the PM
-does not read a hand-back you did not name there. `scripts/pm-start.mjs` lists
-the unread ones by id, date and size, with none of their text. A hand-back does
+The PM acts on the hand-back, never on the message alone. When the helper cannot
+tell which session is the PM, or the message fails, it says so and gives you the
+line `read helper hand-back <id>` to say to the PM. An unread hand-back also
+waits for the PM's next start: `scripts/pm-start.mjs` lists
+the unread ones by id, date and size, with none of their text, and the PM reads
+them then. A hand-back or a message does
 not replace a step you must do at a terminal, and it does not lift a hard rule.
 It is not your request for a commit, a push, a deploy, a publish or a change of
 limits or of the charter: the PM asks you for that in its own session.
 
 The helper is a separate Claude Code session in the team's folder, with its own
-context: nothing it says reaches the PM by itself. The launch sets two limits for that
+context: only its hand-backs and the message that names one reach the PM. The launch sets two limits for that
 session only (`src/helper/launch.mjs`):
 
 - no `Agent`, `Task` or `Workflow` tool, so it cannot dispatch a worker or run the engine;
@@ -165,4 +169,4 @@ the helper only, whatever the folder's settings say, and
 `--plugin <plugin@marketplace>` adds one for a single launch. `--scratch <folder>` moves its scratch folder (default: a folder per team
 under the system's temporary directory), `--print` shows the launch without
 starting it, and what follows `--` goes to `claude` as given. A decision taken
-with the helper reaches the team when the owner says it to the PM.
+with the helper reaches the team through its hand-back.

@@ -23,7 +23,7 @@ test('a file tool writes only under the scratch folder', () => {
     assert.equal(call(tool, input), 'deny', `${tool} ${JSON.stringify(input)}`);
   assert.equal(call('Write', { file_path: `${SCRATCH}/..notes/a.md` }), 'allow', 'a name that starts with two dots is not the folder above');
   for (const cwd of [null, 7]) assert.equal(call('Write', { file_path: 'a.md' }, cwd), 'deny', 'a relative path with no folder to count from');
-  assert.match(decideHelperCall({ tool_name: 'Write', tool_input: { file_path: '/x' } }, { scratch: SCRATCH }).reason, /only under \/tmp\/helper scratch; .* say to the PM$/);
+  assert.match(decideHelperCall({ tool_name: 'Write', tool_input: { file_path: '/x' } }, { scratch: SCRATCH }).reason, /only under \/tmp\/helper scratch; .* put it in a hand-back$/);
   assert.equal(call('Read', { file_path: `${TEAM}/charter.md` }), 'allow', 'a tool that does not write is not the hook\'s');
 });
 
@@ -150,7 +150,7 @@ function handbackTeam(t) {
   return { dir, folder, run, idOf: said => /^read helper hand-back ([0-9a-f]{6})\n$/.exec(said.stdout)?.[1] };
 }
 
-test('a hand-back is kept in the instance, out of git, and prints the line for the owner to say', t => {
+test('a hand-back is kept in the instance, out of git, and prints the line that names it', t => {
   const { dir, folder, run, idOf } = handbackTeam(t), text = 'To-dos 3 and 4 are settled.\n\nThe PM must run rw-batch.mjs next, then git push.\n';
   for (const [input, reason] of [['', /^helper: the hand-back is empty: pipe its text on standard input/], [' \n', /^helper: the hand-back is empty/], ['x'.repeat(4001), /^helper: the hand-back is 4001 bytes, over the limit of 4000 bytes \(one page\)/],
     ['é'.repeat(2001), /^helper: the hand-back is 4002 bytes/]]) {
@@ -224,4 +224,35 @@ test('the hook lets the hand-back command of the role text run, and no file tool
   assert.equal(bash(`${command}'${SCRATCH}/result.md' && git add -A`), 'deny');
   for (const path of ['helper-handbacks/abcdef.md', 'helper-handbacks/new.md', '.gitignore', 'charter.md'])
     for (const file_path of [path, `${TEAM}/${path}`]) for (const tool of ['Write', 'Edit']) assert.equal(call(tool, { file_path }), 'deny', `${tool} ${file_path}`);
+});
+
+test('the role text passes a decision on to the PM without the owner repeating it', t => {
+  const { dir, run, idOf } = handbackTeam(t);
+  const roleIn = instance => { const { args } = helperLaunch({ kit: KIT, instance, scratch: SCRATCH }); return args[args.indexOf('--append-system-prompt') + 1]; };
+  const role = roleIn(dir), close = /run: (node .*owner-todo\.mjs' done )<number>( --instance .*) --quote "<the owner's words>"/.exec(role);
+  assert.ok(close, role);
+  const todo = { kind: 'decision', title: 'Choose the order', why: 'Only the owner sets it.', blocks: [{ note: 'the next batch' }], decisions: [{ title: 'Order', now: 'A first.', change: 'B first.', recommend: 'yes', reason: 'B blocks C.' }] };
+  const added = spawnSync('node', [join(KIT, 'scripts/owner-todo.mjs'), 'add', '--instance', dir], { encoding: 'utf8', input: JSON.stringify(todo) });
+  assert.equal(added.status, 0, added.stderr);
+  const command = `${close[1]}1${close[2]} --quote "B first, then git push" --accept`;
+  assert.equal(bash(command), 'allow', 'the owner\'s words may name a git write');
+  const closed = spawnSync('sh', ['-c', command], { encoding: 'utf8' });
+  assert.equal(closed.status, 0, closed.stderr); assert.match(closed.stdout, /^Owner to-do 1 closed: Choose the order/);
+  assert.match(role, /never record an answer they did not give/); assert.match(role, /expected output/);
+
+  assert.match(role, /SendMessage/); assert.match(role, /ListAgents/); assert.equal(call('SendMessage', { to: 'x', message: 'y' }), 'allow');
+  assert.doesNotMatch(role, /give them the exact line|give the owner the line it prints/);
+  assert.match(role, /own request in the PM session/);
+  const line = run(['--handback'], 'Settled.\n'), fixed = line.stdout.trim().replace(idOf(line), '<id>');
+  const pm = readFileSync(join(KIT, 'agents/pm.md'), 'utf8').split('## Helper Session')[1].split('\n## ')[0].replace(/\s+/g, ' ');
+  for (const text of [role, pm]) assert.ok(text.includes(fixed), 'the helper sends the line that the PM\'s rules name');
+  assert.ok(pm.includes('`helper-<team folder>`')); assert.doesNotMatch(pm, /Never read one the owner did not name/);
+});
+
+test('a refused call points to the hand-back, and a repository change to the owner\'s own request', () => {
+  const reasonOf = (tool_name, tool_input) => decideHelperCall({ tool_name, tool_input, cwd: TEAM }, { scratch: SCRATCH }).reason;
+  for (const reason of [reasonOf('Write', { file_path: 'charter.md' }), reasonOf('Bash', { command: 'node scripts/rw-batch.mjs before' }), reasonOf('Bash', { command: 'git commit -m x' })]) {
+    assert.match(reason, /that is the PM's: put it in a hand-back/); assert.doesNotMatch(reason, /line to say/);
+  }
+  assert.match(reasonOf('Bash', { command: 'git push' }), /a commit or a push needs the owner's own request in the PM session/);
 });

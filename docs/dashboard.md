@@ -522,7 +522,8 @@ The page's last steps for a decision give the owner two lines to send in the
 PM session: `todo <number>: accept`, and `todo <number>: ` with each item's
 recommendation to edit. An owner decision is recorded only with the owner's
 message quoted, and every item needs an outcome. The hook does this from those
-lines; for an answer in other words the PM runs:
+lines; for an answer in other words the PM runs this, or the helper for
+an answer given to it (`docs/claude-integration.md`, "Helper Session"):
 
 ```bash
 node scripts/owner-todo.mjs done <number> --quote "<the owner's words>" --accept --instance <instance-root>

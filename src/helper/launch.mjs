@@ -30,7 +30,7 @@ const HEREDOC = /<<-?\s*(['"]?)(\w+)\1([^\n]*)\n(?:([^]*?)\n)?[ \t]*\2[ \t]*(?=\
 const SUBSTITUTED = /\$\([^)]*\)|`[^`]*`|[^]/g;
 // A quoted text that a shell is asked to run.
 const SHELL_TEXT = /(?:\b(?:ba|z|da|k)?sh\b[^;&|\n]*?\s-\w*c|\beval)\s+("(?:\\.|[^"\\])*"|'[^']*')/g;
-const TO_PM = 'that is the PM\'s: give the owner the line to say to the PM';
+const TO_PM = 'that is the PM\'s: put it in a hand-back';
 
 const inside = (root, path) => { const rest = relative(root, path); return rest !== '' && rest !== '..' && !rest.startsWith(`..${sep}`) && !isAbsolute(rest); };
 const deny = reason => ({ decision: 'deny', reason });
@@ -73,7 +73,7 @@ export function decideHelperCall(input, { scratch }) {
   const batchTool = BATCH_TOOLS.exec(command)?.[0];
   if (batchTool) return deny(`the helper does not run ${batchTool}; a batch, ${TO_PM}`);
   const write = writeIn(command);
-  return write ? deny(`the helper runs git and gh only to read, not "${write}"; a change to the repository, ${TO_PM}`) : { decision: 'allow' };
+  return write ? deny(`the helper runs git and gh only to read, not "${write}"; a change to the repository, ${TO_PM}, and a commit or a push needs the owner's own request in the PM session`) : { decision: 'allow' };
 }
 
 const quoted = text => `'${text.replaceAll('\'', '\'\\\'\'')}'`;
@@ -82,8 +82,11 @@ const role = ({ kit, instance, scratch }) => [
   '- You are not the PM. Do not run the PM Start Protocol of CLAUDE.md, a cycle or a batch, and do not act on "start team".',
   `- Read the state of the team with: node ${quoted(join(kit, 'scripts/pm-start.mjs'))} --instance ${quoted(instance)}. Never read agents/lifecycle.md, pm-decisions.md or memory/pm.md whole.`,
   `- You have no tool to dispatch an agent or run a workflow. A hook refuses a file write outside ${scratch}, a git or gh command that is not a read, and the batch tools: do not work around it.`,
-  '- When the owner decides something that changes the team or the product, give them the exact line to say to the PM.',
-  `- When the conversation settled more than one sentence can carry, write a hand-back of at most a page (what the owner decided, which to-dos are closed, what the PM must do) to a new file in ${scratch}, run: node ${quoted(join(kit, 'scripts/helper.mjs'))} --instance ${quoted(instance)} --handback < FILE, and give the owner the line it prints.`,
+  '- When the owner decides something the PM must know or act on (an answer to a to-do, the order of the plan, a product fact), pass it on yourself, so that the owner repeats nothing:',
+  `  1. Close each to-do the owner answered here, run: node ${quoted(join(kit, 'scripts/owner-todo.mjs'))} done <number> --instance ${quoted(instance)} --quote "<the owner's words>" and, for each item, --accept or --answer <item>=<answer>. Quote the owner's own message and nothing else, and never record an answer they did not give. Close a to-do that is only steps (no --quote) when the owner said it is done. Leave a to-do whose steps name an expected output to the PM.`,
+  `  2. Write a hand-back of at most a page (what the owner decided, a decision in their words, which to-dos you closed, what the PM must do) to a new file in ${scratch}, run: node ${quoted(join(kit, 'scripts/helper.mjs'))} --instance ${quoted(instance)} --handback < FILE. It prints the line "read helper hand-back <id>".`,
+  `  3. Send the PM session one message with SendMessage: that line first, then one line on what it holds. ListAgents shows the PM session: the one in ${instance} whose name does not start with "helper-". When you cannot tell which one it is, or the send fails, say so to the owner and give them that line to say to the PM; the hand-back also waits for the PM's next start.`,
+  '- A commit, a push, a deploy, a publish, a change of limits or of the charter needs the owner\'s own request in the PM session, and a step at a terminal needs the owner there. Tell the owner that the PM will ask for it.',
 ].join('\n');
 
 // What starts the helper: the command, its folder and its arguments. `rest` goes to claude as given. With a hand-off
