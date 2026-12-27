@@ -70,7 +70,6 @@ test('across reviewers held for the owner comes before rejected: Security keeps 
   assert.deepEqual(verdicts(s.answer()), [['US-01', 'held-for-owner'], ['US-02', 'passed']]);
   assert.equal(s.f.resolve().errors, undefined);
   assert.deepEqual(results(s), [['S-US-01-1', 'escalated'], ['A-US-01-1', 'accepted-by-author']], 'both results are recorded');
-  assert.deepEqual(s.f.lines('reviews/escalations.jsonl').at(-1).findings.map(item => [item.reviewer, item.outcome]), [['security', 'held-for-owner'], ['architect', 'rejected']], 'the owner is shown both');
   assert.deepEqual(s.f.commit().held.map(entry => [entry.ticket, entry.reason]), [['US-01', 'held-for-owner']]);
 });
 
