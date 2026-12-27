@@ -77,10 +77,10 @@ function escalatedLine(s, o) {
 }
 // Closes the entry of each internal reviewer call the PM named, once in a run, and keeps what the summary says of it by reviewer.
 const closingOf = (o, said = new Map()) => ({ said, close({ reviewer }, s) {
-  const { verdict, records = [] } = s.reviews[reviewer] ?? {}, agent = o.agents[reviewer];
-  if (!agent || !verdict || verdict.provider === 'codex' || said.has(reviewer)) return;
+  const { verdict, records = [], external = [] } = s.reviews[reviewer] ?? {}, agent = o.agents[reviewer];
+  if (!agent || !verdict || external.includes(verdict.attempt) || said.has(reviewer)) return;
   const earlier = records.filter(entry => entry.attempt < verdict.attempt && entry.file === verdict.transcript?.file).map(entry => entry.attempt);
-  said.set(reviewer, closeReviewerEntry({ root: o.root, session: o.session, agent, verdict, earlier }));
+  said.set(reviewer, closeReviewerEntry({ root: o.root, session: o.session, agent, batch: s.batch, verdict, earlier }));
 } });
 // What the line of a step adds: the stop it went past, and what its command said that the records do not hold. `warned` collects what `commit` left to the PM.
 const detailOf = (o, warned, entries) => (step, s, { ran, stop }) => {

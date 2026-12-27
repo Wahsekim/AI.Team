@@ -14,11 +14,13 @@ const same = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
 const oneLine = text => typeof text === 'string' && Boolean(text.trim()) && !/[\r\n]/.test(text) && !/^<.*>$/.test(text.trim());
 const NOT_YET = 'The reviewer has not answered the objection in this transcript yet; judge it once it has, or record that no answer came with review --no-answer "<reason>". Nothing was recorded';
 
+// Whether a transcript still begins with the bytes it was sealed with: a later answer only adds to them.
+export const beginsAsSealed = (bytes, { bytes: cut, digest: sealed }) => bytes.length >= cut && bytesDigest(bytes.subarray(0, cut)) === sealed;
 // What follows the sealed cut of the transcript: { answer } or { said } for a final answer that holds no report, { refused } when
 // the conversation is not the sealed one continued only by the kit's objection, the reviewer's tool calls and their results.
 export function continuedFrom(bytes, { seal, objection, heading }) {
   const cut = seal.transcript.bytes;
-  if (!(bytes.length >= cut && bytesDigest(bytes.subarray(0, cut)) === seal.transcript.digest)) return { refused: 'the transcript up to the sealed first answer is not the one sealed' };
+  if (!beginsAsSealed(bytes, seal.transcript)) return { refused: 'the transcript up to the sealed first answer is not the one sealed' };
   const turns = entriesOf(bytes.subarray(cut).toString('utf8')).filter(entry => entry.type === 'user' || entry.type === 'assistant');
   need(turns.length, NOT_YET);
   if (turns[0].type !== 'user') return { refused: 'the reviewer wrote after its first answer before any objection reached it' };

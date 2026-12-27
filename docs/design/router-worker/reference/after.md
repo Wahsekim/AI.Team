@@ -435,13 +435,16 @@ left as it is, and `finish` opens none. It leaves the entry open, and the line o
 `review-R` gives the reason and the `lifecycle-entry.mjs close` command, when:
 
 - the agent has not finished, or the runtime does not say that it did;
-- the record is not the one the verdict was judged from, or also holds an
-  earlier attempt;
+- the record is not the one the verdict was judged from, was not written under
+  the wrapper of the reviewer, no longer begins as it did when it was judged,
+  or also holds an earlier attempt;
+- `measure-spawn.mjs` does not end within two minutes;
 - more than one open entry names the call;
 - the entry or the ledger cannot be written.
 
 The verdict stands and `finish` goes on. The same `--review` given again tries
-the entry again.
+the entry again. After a refused verdict it does not: `finish` then refuses to
+start, because the next brief is not made. Run the printed command instead.
 
 It runs no step of `close`: when one is not done, it names it and runs nothing.
 Run it again as you run `close`: what the records show as done is skipped, one
