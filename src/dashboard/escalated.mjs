@@ -41,6 +41,8 @@ function savedWork(inst, tk, runs) {
   }
   return ''
 }
+// The sentence is an aid: a folder that cannot be read must not take the escalations off the page.
+const savedWorkIfReadable = (...given) => { try { return savedWork(...given) } catch { return '' } }
 
 // The rule and place of each finding that held the ticket in one outcome, as far as their records hold them.
 function placesOf(records, item) {
@@ -63,7 +65,7 @@ function todo({ number, entry }, { inst, records, noteOn }) {
     why: `${spent ?? `${tk}${before.length ? ` (resuming the work of ${list.format(before)})` : ''} ${review.said}`}${batches}. ${LIFT}`,
     blocks: [{ note: `${tk} in later batches` }, { note: spent ? 'Tickets that continue its work or depend on it' : 'Tickets that share its files or depend on it' }],
     steps: [
-      { text: `${found.length ? 'Read what the reviewers found, below.' : `Read the line of ${id} in pm-decisions.md.`}${savedWork(inst, tk, runs)}` },
+      { text: `${found.length ? 'Read what the reviewers found, below.' : `Read the line of ${id} in pm-decisions.md.`}${savedWorkIfReadable(inst, tk, runs)}` },
       { text: 'Lift the block. Run this in the instance folder, in a terminal, and type the code it asks for.', command: `node kit/scripts/team-mode.mjs acknowledge ${word(id)} --instance .` },
       { text: 'Tell the PM that the ticket may be planned again. This to-do leaves the page by itself.' },
     ],

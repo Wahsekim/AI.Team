@@ -1,7 +1,7 @@
 // What an escalated ticket's owner to-do shows beside the escalation itself: the saved patch, each finding's rule and place, and the PM's note.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -41,6 +41,16 @@ test('the to-do names the saved patch of the escalated ticket and the batch it i
   const spent = { id: 'ESC-T-7-exhausted-rw-c', kind: 'attempts-exhausted', ticket: 'T-7', tickets: ['T-7'], runIds: ['rw-a', 'rw-b', 'rw-c'], paths: [], at: REJECTED.at }
   assert.equal(step([spent], ['left/rw-c/T-7.patch']),
     'Read the line of ESC-T-7-exhausted-rw-c in pm-decisions.md. The work of T-7 in batch rw-c is saved in left/rw-c/T-7.patch.')
+})
+
+test('a saved patch that cannot be looked up leaves out its sentence, and every escalation stays on the page', t => {
+  const other = { ...REJECTED, id: 'ESC-T-8-rw-d', ticket: 'T-8', runIds: ['rw-c', 'rw-d'] }
+  const dir = instance(t, { escalations: [REJECTED, other], patches: ['reviews/held/rw-b/T-7.patch', 'reviews/held/rw-d/T-8.patch'] }), closed = join(dir, 'reviews/held/rw-b')
+  chmodSync(closed, 0o000)
+  try {
+    assert.deepEqual(todos(dir)?.map(todo => todo.steps[0].text), ['Read what the reviewers found, below.',
+      'Read what the reviewers found, below. The work of T-8 in batch rw-d is saved in reviews/held/rw-d/T-8.patch.'])
+  } finally { chmodSync(closed, 0o755) }
 })
 
 test('a to-do without a saved patch, finding records or a note is what it was before', t => {
@@ -89,6 +99,7 @@ test('a note is refused when it is too long, more than one paragraph, or names n
   const refused = (id, text, reason) => { const run = note(dir, id, text); assert.equal(run.status, 2); assert.match(run.stderr, reason) }
   refused(REJECTED.id, 'x'.repeat(501), /501 characters.*at most 500/)
   refused(REJECTED.id, 'One.\n\nTwo.', /one paragraph/)
+  refused(REJECTED.id, 'One.\n', /one paragraph/)
   refused('ESC-T-1-rw-b', 'Text.', /no open escalation ESC-T-1-rw-b.*open ones: ESC-T-7-rw-b/)
   acknowledge(dir, REJECTED, '2026-11-24T18:00:00.000Z')
   refused(REJECTED.id, 'Text.', /no open escalation ESC-T-7-rw-b.*open ones: none/)
@@ -106,4 +117,23 @@ test('a note of 500 characters is taken; it stays when a finding is added to the
   acknowledge(dir, added, new Date(Date.now() + 1000).toISOString())
   lines(dir, 'reviews/escalations.jsonl', [{ ...added, kind: 'held-for-owner', at: '2026-11-25T08:00:00.000Z' }])
   assert.deepEqual(todos(dir).map(todo => [todo.id, todo.note]), [['E3', undefined]])
+})
+
+test('a text of one line break is refused and leaves the note; one of spaces only removes it', t => {
+  const dir = instance(t)
+  assert.equal(note(dir, REJECTED.id, 'Wait for T-9.').status, 0)
+  assert.equal(note(dir, REJECTED.id, '\n').status, 2)
+  assert.equal(todos(dir)[0].note, 'Wait for T-9.')
+  assert.equal(note(dir, REJECTED.id, '  ').status, 0)
+  assert.equal(Object.hasOwn(todos(dir)[0], 'note'), false)
+})
+
+test('a note ends with an acknowledgement that holds no time, and one set after the escalation is raised again is shown', t => {
+  const dir = instance(t)
+  assert.equal(note(dir, REJECTED.id, 'Old.').status, 0)
+  acknowledge(dir, REJECTED, undefined)
+  lines(dir, 'reviews/escalations.jsonl', [{ ...REJECTED, kind: 'held-for-owner', at: '2026-11-25T08:00:00.000Z' }])
+  assert.deepEqual(todos(dir).map(todo => [todo.id, todo.note]), [['E2', undefined]])
+  assert.equal(note(dir, REJECTED.id, 'New.').status, 0)
+  assert.equal(todos(dir)[0].note, 'New.')
 })

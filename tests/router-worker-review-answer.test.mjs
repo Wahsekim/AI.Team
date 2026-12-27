@@ -93,7 +93,7 @@ test('the owner to-do of a ticket held only by a HIGH of the second answer gives
   continueWith(s.transcript, objected.message, answerOf(objected, [said('S-US-01-1', 'withdrawn')], [fresh]));
   assert.deepEqual(verdicts(s.answer()), [['US-01', 'passed'], ['US-02', 'held-for-owner']]);
   const [todo] = escalationTodos(s.f.root).value;
-  assert.match(todo.message, /US-02 · security · held-for-owner: the session token is logged$/); assert.ok(!todo.message.includes(LOW), todo.message);
+  assert.match(todo.message, /US-02 · security · held-for-owner: the session token is logged \(kit\.sec\.secret-in-code, src\/session\.js:3\)$/); assert.ok(!todo.message.includes(LOW), todo.message);
 });
 
 test('the PM accepts a HIGH finding first raised in the second answer with --accept: it rejects its ticket', async t => {

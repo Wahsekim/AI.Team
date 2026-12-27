@@ -581,8 +581,9 @@ The PM can add a note, which the to-do shows under its steps:
 It is one paragraph of plain text, at most 500 characters. A second call
 replaces the note and an empty text removes it. An escalation that is not open
 takes no note. The calls are kept in `reviews/escalation-notes.jsonl`, which only
-grows. A note ends when the owner lifts the block: an escalation raised again
-under the same id starts without it.
+grows. Each line records how many times the owner had lifted that escalation id
+when the note was set. A note ends when the owner lifts the block: an escalation
+raised again under the same id starts without it.
 
 ## Quota
 
