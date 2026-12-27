@@ -4,33 +4,36 @@
 //   node <kit>/scripts/owner-todo.mjs add --instance <root> < todo.json     record one to-do, print its number
 //   node <kit>/scripts/owner-todo.mjs done <number> --instance <root>      close it once the owner has done it
 //     a decision: add --quote "<the owner's words>" and --accept and/or --answer <number>=<answer> (repeatable)
+//     from the helper session: add --from-helper, which refuses a to-do whose steps name an expected output
 //   node <kit>/scripts/owner-todo.mjs list --instance <root>               the open to-dos
 // A to-do holds commands, never a password, token or key value: the owner types those at the prompt.
 // Record and fields: docs/dashboard.md, "Owner to-do".
 import { readFileSync, existsSync, statSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { checkItem } from '../src/dashboard/todo.mjs'
-import { loadRecord, updateRecord, addTodo, closeTodo, openItems, keepOutOfGit, waitingNote } from '../src/dashboard/todo-store.mjs'
+import { loadRecord, updateRecord, addTodo, closeTodo, namesOutput, openItems, keepOutOfGit, waitingNote } from '../src/dashboard/todo-store.mjs'
 
-const USAGE = 'usage: node scripts/owner-todo.mjs add --instance <root> < todo.json | done <number> [--quote <text> --accept --answer <number>=<answer>] --instance <root> | list --instance <root>'
+const USAGE = 'usage: node scripts/owner-todo.mjs add --instance <root> < todo.json | done <number> [--quote <text> --accept --answer <number>=<answer>] [--from-helper] --instance <root> | list --instance <root>'
 
 function die(message) {
   console.error(`owner-todo: ${message}`)
   process.exit(2)
 }
 
-// done's own options: --quote <text>, --accept, --answer <n>=<answer> (repeatable). Returns the rest.
+// done's own options: --quote <text>, --accept, --answer <n>=<answer> (repeatable), --from-helper. Returns the rest.
 function closeOptions(args) {
   const close = { quote: undefined, accept: false, answers: [] }, rest = []
+  let fromHelper = false
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--accept') close.accept = true
+    else if (args[i] === '--from-helper') fromHelper = true
     else if (args[i] === '--quote' || args[i] === '--answer') {
       if (args[i + 1] === undefined) die(`${args[i]} needs a value\n${USAGE}`)
       if (args[i] === '--quote') close.quote = args[++i]
       else close.answers.push(args[++i])
     } else rest.push(args[i])
   }
-  return { close, rest }
+  return { close, fromHelper, rest }
 }
 
 function parse(argv) {
@@ -38,18 +41,18 @@ function parse(argv) {
   if (!['add', 'done', 'list'].includes(mode)) die(USAGE)
   const at = rest.indexOf('--instance')
   if (at < 0 || rest[at + 1] === undefined) die(`--instance is required\n${USAGE}`)
-  const root = resolve(rest[at + 1]), { close, rest: others } = closeOptions(rest.filter((_, i) => i !== at && i !== at + 1))
+  const root = resolve(rest[at + 1]), { close, fromHelper, rest: others } = closeOptions(rest.filter((_, i) => i !== at && i !== at + 1))
   if (!existsSync(root) || !statSync(root).isDirectory()) die(`instance root not found: ${root}`)
   const closing = close.quote !== undefined || close.accept || close.answers.length > 0
-  if (others.length !== (mode === 'done' ? 1 : 0) || (closing && mode !== 'done')) die(USAGE)
-  return { mode, root, id: mode === 'done' ? Number(others[0]) : null, asked: others[0], close: closing ? close : null }
+  if (others.length !== (mode === 'done' ? 1 : 0) || ((closing || fromHelper) && mode !== 'done')) die(USAGE)
+  return { mode, root, id: mode === 'done' ? Number(others[0]) : null, asked: others[0], close: closing ? close : null, fromHelper }
 }
 
 const recorded = (next, item) => item.kind === 'decision'
   ? `Owner to-do ${next} recorded: ${item.title}. Tell the owner to send, as a message of its own in this session, "todo ${next}: accept", "todo ${next}: 1=yes 2=no" for each item, or "todo ${next}: accept 2=no" for the items that differ; in a Router/Worker team the owner-todo hook then closes it and says so. When no hook line says it closed, run: owner-todo.mjs done ${next} --quote "<the owner's words>" --accept and/or --answer <number>=<answer> --instance <root>`
   : `Owner to-do ${next} recorded: ${item.title}. Tell the owner to send "todo ${next}: done" as a message of its own in this session; in a Router/Worker team the owner-todo hook then closes it and says so. When no hook line says it closed, run: owner-todo.mjs done ${next} --instance <root>`
 
-const { mode, root, id, asked, close } = parse(process.argv.slice(2))
+const { mode, root, id, asked, close, fromHelper } = parse(process.argv.slice(2))
 
 try {
   if (mode === 'list') {
@@ -67,6 +70,7 @@ try {
       if (!record.items.some(item => item.id === id)) throw new Error(`no to-do ${asked}; open ones: ${openItems(record).map(item => item.id).join(', ') || 'none'}`)
       const { record: next, found, again, waiting } = closeTodo(record, id, close, new Date().toISOString())
       if (next === record) return { record, said: `Owner to-do ${id} was already closed at ${found.doneAt}.` }
+      if (fromHelper && namesOutput(found)) throw new Error(`to-do ${id} not closed: a step names an expected output, which the PM checks first; leave it open and name it in the hand-back`)
       return { record: next, said: [`Owner to-do ${id} closed: ${found.title}`, ...(again ? [waitingNote(waiting, again)] : [])].join('\n') }
     }))
   }

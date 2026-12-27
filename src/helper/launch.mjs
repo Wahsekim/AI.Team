@@ -20,6 +20,7 @@ const GIT_LISTS = {
 const VALUE_OPTIONS = { git: ['-C', '-c', '--git-dir', '--work-tree', '--namespace'], gh: ['-R', '--repo'] };
 const GH_READS = /^(?:(?:pr|issue|run|repo|release|workflow|label) (?:view|list|diff|checks|status|watch)\b|search\b|auth status\b|api graphql\b(?![^]*\bmutation\b)|api\b(?! graphql\b)(?!.* (?:-X|-f|-F|--method|--field|--raw-field|--input)))/;
 const BATCH_TOOLS = /\b(rw-batch|launch-router-worker)\.mjs\b/;
+const CLOSES = /owner-todo\.mjs["']?(?=\s)/g;
 const PROGRAM = /(?<![\w.-])(git|gh)(?=\s|$)/g, WORD = /\s*((?:"[^"]*"|'[^']*'|[^\s;&|()<>`"'])+)/y;
 const QUOTED = /"(?:\\.|[^"\\])*"|'[^']*'/g;
 // A redirection with its target, or a quoted text to keep as it is.
@@ -43,13 +44,18 @@ function wordsAfter(command, from, valueOptions) {
   return words.slice(at);
 }
 
-// The first git or gh call in a shell command that is not a read, as the text to show, or null. A program named
-// inside a quoted text is not a call (a search for "git commit" is a read), unless a shell is asked to run that text.
-function writeIn(shell) {
+// The texts a shell runs for one command, those inside it first: `command`, and `bare` with every quoted text blanked at
+// the same length. A program named inside a quoted text is not a call (a search for "git commit" is a read), unless a
+// shell is asked to run that text.
+function textsOf(shell) {
   const flat = shell.replace(HEREDOC, (all, quote, word, rest, body = '', at) => SHELL.test(shell.slice(shell.lastIndexOf('\n', at) + 1, at) + rest) ? `${rest}\n${body}` : rest);
-  for (const [, text] of flat.matchAll(SHELL_TEXT)) { const write = writeIn(text.slice(1, -1)); if (write) return write; }
   const command = flat.replace(/\\\n/g, ' ').replace(REDIRECT, (all, kept) => kept ?? ' ');
   const bare = command.replace(QUOTED, text => text[0] === '"' ? text.replace(SUBSTITUTED, part => part.length > 1 ? part : '_') : '_'.repeat(text.length));
+  return [...[...flat.matchAll(SHELL_TEXT)].flatMap(([, text]) => textsOf(text.slice(1, -1))), { command, bare }];
+}
+
+// The first git or gh call in one text that is not a read, as the text to show, or null.
+function writeIn({ command, bare }) {
   for (const found of bare.matchAll(PROGRAM)) {
     const program = found[1], [sub, ...rest] = wordsAfter(command, found.index + program.length, VALUE_OPTIONS[program]);
     if (!sub) continue;
@@ -59,6 +65,12 @@ function writeIn(shell) {
   }
   return null;
 }
+
+// Whether one text closes an owner to-do without the option that keeps the PM's check of its output.
+const closesUnchecked = ({ command, bare }) => [...command.matchAll(CLOSES)].some(found => {
+  const end = found.index + found[0].length, words = /\s/.test(bare[end]) ? wordsAfter(command, end, []) : [];
+  return words[0] === 'done' && !words.includes('--from-helper');
+});
 
 // One PreToolUse call of the helper session: {decision: 'allow'} or {decision: 'deny', reason}.
 export function decideHelperCall(input, { scratch }) {
@@ -72,7 +84,9 @@ export function decideHelperCall(input, { scratch }) {
   const command = typeof asked.command === 'string' ? asked.command : '';
   const batchTool = BATCH_TOOLS.exec(command)?.[0];
   if (batchTool) return deny(`the helper does not run ${batchTool}; a batch, ${TO_PM}`);
-  const write = writeIn(command);
+  const texts = textsOf(command);
+  if (texts.some(closesUnchecked)) return deny('the helper closes a to-do with owner-todo.mjs done <number> --from-helper: add that option');
+  const write = texts.map(writeIn).find(Boolean);
   return write ? deny(`the helper runs git and gh only to read, not "${write}"; a change to the repository, ${TO_PM}, and a commit or a push needs the owner's own request in the PM session`) : { decision: 'allow' };
 }
 
@@ -83,7 +97,7 @@ const role = ({ kit, instance, scratch }) => [
   `- Read the state of the team with: node ${quoted(join(kit, 'scripts/pm-start.mjs'))} --instance ${quoted(instance)}. Never read agents/lifecycle.md, pm-decisions.md or memory/pm.md whole.`,
   `- You have no tool to dispatch an agent or run a workflow. A hook refuses a file write outside ${scratch}, a git or gh command that is not a read, and the batch tools: do not work around it.`,
   '- When the owner decides something the PM must know or act on (an answer to a to-do, the order of the plan, a product fact), pass it on yourself, so that the owner repeats nothing:',
-  `  1. Close each to-do the owner answered here, run: node ${quoted(join(kit, 'scripts/owner-todo.mjs'))} done <number> --instance ${quoted(instance)} --quote "<the owner's words>" and, for each item, --accept or --answer <item>=<answer>. Quote the owner's own message and nothing else, and never record an answer they did not give. Close a to-do that is only steps (no --quote) when the owner said it is done. Leave a to-do whose steps name an expected output to the PM.`,
+  `  1. Close each to-do the owner answered here, run: node ${quoted(join(kit, 'scripts/owner-todo.mjs'))} done <number> --from-helper --instance ${quoted(instance)} --quote "<the owner's words>" and, for each item, --accept or --answer <item>=<answer>. Quote the owner's own message and nothing else, and never record an answer they did not give. Close a to-do that is only steps (no --quote) when the owner said it is done. The command refuses a to-do whose steps name an expected output, and the hook refuses a command when the owner's words name a batch tool: leave that to-do open and put the answer in the hand-back for the PM to close.`,
   `  2. Write a hand-back of at most a page (what the owner decided, a decision in their words, which to-dos you closed, what the PM must do) to a new file in ${scratch}, run: node ${quoted(join(kit, 'scripts/helper.mjs'))} --instance ${quoted(instance)} --handback < FILE. It prints the line "read helper hand-back <id>".`,
   `  3. Send the PM session one message with SendMessage: that line first, then one line on what it holds. ListAgents shows the PM session: the one in ${instance} whose name does not start with "helper-". When you cannot tell which one it is, or the send fails, say so to the owner and give them that line to say to the PM; the hand-back also waits for the PM's next start.`,
   '- A commit, a push, a deploy, a publish, a change of limits or of the charter needs the owner\'s own request in the PM session, and a step at a terminal needs the owner there. Tell the owner that the PM will ask for it.',

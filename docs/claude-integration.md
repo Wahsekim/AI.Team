@@ -126,7 +126,8 @@ its history.
 
 When you decide something with the helper that the PM must know or act on, you
 do not repeat it. The helper closes the to-dos you answered, with your words
-quoted, writes a hand-back of at most a page and sends the PM session one
+quoted (one whose steps name an expected output stays open for the PM, which
+checks it), writes a hand-back of at most a page and sends the PM session one
 message that names it:
 
 ```sh
