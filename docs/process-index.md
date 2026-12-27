@@ -68,6 +68,7 @@ Conflicts resolve upward in the order `CLAUDE.md` gives.
 | `scripts/validate-team.sh` | mechanical integrity checker (PM wake step 0, bootstrap gate; `--mode deployment` on deployed instances) | PM |
 | `scripts/check-claude-compat.sh` | runtime version + wrapper-frontmatter gate (pre-bootstrap) | PM |
 | `scripts/bootstrap-team.sh` | idempotent template instantiation (mechanical half of bootstrap); in a two-root instance writes only the instance root, never `kit/` (ADR 0009) | PM |
+| `scripts/upgrade.mjs` + `docs/upgrade.md` | run a reviewed kit upgrade of a two-root instance step by step, stopping where someone is needed | PM |
 | `scripts/pin-kit.sh` + `docs/upgrade.md` | record a reviewed kit upgrade in a two-root instance (`kit.lock`, engine copy, seeds to port) | PM |
 | `scripts/migrate-to-instance.sh` | one-time move of a single-root deployment into an instance root | PM + owner |
 | `scripts/preflight-run.mjs` | static launch preflight (engine dry-validation, live-wrapper registry, session freshness, product candidate) + frozen launch-bundle digest | PM |
