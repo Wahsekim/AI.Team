@@ -307,7 +307,7 @@ reads as before in `after`, the measures, the signals and `status`.
 
 ```text
 node kit/scripts/rw-batch.mjs close RESULT.json --instance . --observer "<who>" --coverage <attended|partial|unknown>
-     [--q3 "<event>" ...] [--q4 "<event>" ...] [--notes "<text>"] [--past <step>:<digest8> ...]
+     [--q3 "<event>" ...] [--q4 "<event>" ...] [--notes "<text>"] [--pass-amber] [--past <step>:<digest8> ...]
 ```
 
 `close` runs `after`, `attest`, `reconcile-run.mjs` and one `review-brief` for
@@ -348,7 +348,7 @@ At the end it exits 2 for each verdict that needs you, with
 | Reason | What you do |
 |---|---|
 | `high-finding` | contest it once with `review --object`, or accept it: `resolve` then holds the ticket |
-| `amber` | nothing to contest and nothing held: the ticket is committed. Decide what to do with the concern |
+| `amber` | nothing to contest and nothing held: the ticket is committed. Decide what to do with the concern. With `--pass-amber`, only a ticket with a rule not checked or with no text of its concern on record |
 | `objected` | your one objection is made: get the second answer and judge it, with `--accept <id>` for each finding kept or unanswered that you accept; any other goes to the owner. `resolve` refuses until then |
 | `not-obtained` | nothing to contest: `resolve` holds the review's tickets |
 | `verification-failed` | the brief was made with a failed command, as above. `resolve` refuses, with only `abort` left, when the tree holds only what would be committed and no ticket is held |
@@ -387,7 +387,7 @@ read, `close` refuses to run it, and names the batch the root holds.
 
 ```text
 node kit/scripts/rw-batch.mjs finish --run <run id> --instance . --session <session-dir>
-     [--review <reviewer>=<agent id> ...] [--not-verified "<reason>"] [--past <step>:<digest8> ...]
+     [--review <reviewer>=<agent id> ...] [--not-verified "<reason>"] [--pass-amber] [--past <step>:<digest8> ...]
      [--pushed <remote>/<branch>] [--pipeline passed|failed] [--merged [<ref>] [--note "<text>"]]
 ```
 
@@ -396,11 +396,34 @@ node kit/scripts/rw-batch.mjs finish --run <run id> --instance . --session <sess
 for the reviewer, and `<session-dir>` the folder `measure-spawn.mjs` takes. It
 judges every review you name before it stops, so one stop shows each verdict
 that needs you. It commits with no turn of yours in between when no verdict
-holds or contests anything: each reviewer passed every ticket, with no `AMBER`,
+holds or contests anything: each reviewer passed every ticket, with no `AMBER`
+(or one that `--pass-amber` passes),
 and every verification command passed. That includes a ticket that passed with
 a rule `not-checked`: the summary names the rule beside the ticket. `resolve`
 can run the verification commands again: allow for their time, or run it in the
 background.
+
+**`--pass-amber`**, on `finish` and `close`, is for a count-directed run: an
+`AMBER` is no stop, also beside a HIGH the second answer withdrew or lowered.
+An `AMBER` ticket still stops when a rule is `not-checked` or its verdict holds
+no text of the concern, and the summary says which. Every other stop stays. Each
+concern the flag passed is one sealed line (`stage: "amber-concern"`, `runId`,
+`reviewer`, `ticket`, `finding`, `outcome: "passed"`, `at`) in
+`reviews/amber-concerns.jsonl`, written before `resolve` and once per batch,
+reviewer and ticket. `finding` holds the LOW concerns of the ticket when the
+reviewer gave no finding text. An `AMBER` beside a HIGH is recorded once you
+passed the HIGH with `--past`, unless it has a rule not checked or no text. An `AMBER` whose own stop you passed so is not
+recorded. The end of the summary, `settle`'s `upkeep.next` and the
+dashboard name the open ones until you decide:
+
+```sh
+node kit/scripts/rw-batch.mjs amber-decide --instance . --list
+node kit/scripts/rw-batch.mjs amber-decide --instance . --run <run id> --reviewer R --ticket <id> --outcome <acted|declined> --reason "<why>"
+```
+
+The decision is another line on the same concern, with `reason`; the latest
+counts. The ledger gets `AMBER CONCERN <run id> <ticket> (R) <OUTCOME>: <reason>`.
+A concern the record does not hold is refused (`AMBER_DECISION_REFUSED`).
 
 It runs no step of `close`: when one is not done, it names it and runs nothing.
 Run it again as you run `close`: what the records show as done is skipped, one

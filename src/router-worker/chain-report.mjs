@@ -1,5 +1,6 @@
 import { writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
+import { openConcerns } from './amber-concerns.mjs';
 import { ARCHIVE, RECORDS, VERDICTS_FILE } from './batch-files.mjs';
 import { shellWord } from './batch-limits.mjs';
 import { exitOf } from './chain-child.mjs';
@@ -10,7 +11,7 @@ import { passable, waysAt } from './chain-ways.mjs';
 import { KitError, causeOf } from './kit-error.mjs';
 
 // The one summary a chain prints, from what the walk (chain-walk.mjs) came to.
-const FRAME = 240, RECORD = { after: 'after.json', resolve: 'resolution.json', settle: 'settlement.json' };
+const FRAME = 240, CONCERNS = 5, CONCERNS_SIZE = 1200, RECORD = { after: 'after.json', resolve: 'resolution.json', settle: 'settlement.json' };
 
 const recordIn = (root, runId) => (step, s) => { const name = RECORD[step] ?? 'reviews.json'; return shown(s.open ? join(root, RECORDS[name]) : join(root, ARCHIVE, runId, name)); };
 const waysIn = (recordOf, root, runId) => (s, { stop, step, reviewer = step.reviewer, brief = null }) => waysAt(stop).map(way => ({ ...way, lines: way.may({
@@ -107,6 +108,15 @@ export function reporterOf({ name, runId, o, commands, next, detail = () => ({})
     return report({ head: 'FAILED on a fault of its own (exit 1)', code: 1, said: fault, ...agents, yours: way });
   }
   return { report, failed, enter, missing, concluded, faulted, waysOf, recordOf };
+}
+// What --pass-amber let pass in this batch and the PM has not decided on, for the block of what is the PM's.
+export function concernsLeft(root, runId) {
+  let open; try { open = openConcerns(root, runId); } catch (error) { return [`the AMBER concerns of this batch could not be read (${causeOf(error)})`]; }
+  if (!open.length) return [];
+  const command = `  ${typed(['rw-batch.mjs', 'amber-decide'])} --instance ${shellWord(shown(root))}`, lines = open.map(({ ticket, reviewer, finding }) => `  ${ticket} ${reviewer}: ${JSON.stringify(finding)}`);
+  let used = 0; const over = lines.findIndex((line, i) => i >= CONCERNS || (used += line.length + 1) > CONCERNS_SIZE), kept = over < 0 ? lines : lines.slice(0, over);
+  return ['AMBER concerns --pass-amber passed. Act on each or decline it, then record that:', ...kept, ...(kept.length < lines.length ? [`  ...and ${lines.length - kept.length} more concern(s). To list all:`, `${command} --list`] : []),
+    `${command} --run ${runId} --reviewer "<reviewer>" --ticket "<ticket id>" --outcome "<acted|declined>" --reason "<why>"`];
 }
 export const refusalOf = name => reason => { console.error(`${name}: ${reason}${/Nothing was run$/.test(reason) ? '' : '. Nothing was run'}`); return 2; };
 // A command line too long to show, or one that holds a line break, is named by what is new in it.

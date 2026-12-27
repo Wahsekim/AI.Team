@@ -180,6 +180,11 @@ One row stands for one reviewer and one kind of review: batch, periodic,
 outside or deepening scan. Batch calls to the external reviewer have a row of
 their own.
 
+Under the table, each `AMBER` concern that `--pass-amber` passed is listed with
+its batch, ticket, reviewer and finding, from `reviews/amber-concerns.jsonl`.
+These are the PM's, not owner to-dos. A concern leaves the list when the PM
+records `amber-decide`.
+
 | Column | Read from |
 |---|---|
 | Calls | the entries of `batches/<run id>/reviews.json` without the finalizations; the lines of `reviews/periodic.jsonl`, `outside.jsonl` and `scan.jsonl` that had a brief. Each attempt is a call, a refused one too. "Not obtained" is the outcome of the second failed attempt, or an external call that gave no verdict |

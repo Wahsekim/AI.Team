@@ -7,7 +7,7 @@ import { workflowsNaming } from './launch-settle.mjs';
 
 // The walk both chains share: read the state, take the next step, look for its stop, run its command. It prints nothing.
 export const pastOf = (step, stop) => `${step.name}:${short(stop.digest)}`;
-export const reviewStop = (s, reviewer) => stepsOf(s).find(step => step.name === `review-${reviewer}`)?.stop(s) ?? null;
+export const reviewStop = (s, reviewer, o) => stepsOf(s).find(step => step.name === `review-${reviewer}`)?.stop(s, o) ?? null;
 export const over = ({ name }, s, o) => stepsOf(s).find(step => step.name === name).ended(s, o);
 
 // The agents a meter saw start and not finish. One with no word on that is a warning of measure-spawn.mjs only.
@@ -28,7 +28,7 @@ function foundIn(file, s) {
   const meter = readJSON(file), { counted, others } = unfinishedIn(meter, s), unfinished = counted.map(row => ({ agent: row.agentId, type: row.agentType, workflow: row.workflowRunId })).sort((a, b) => a.agent < b.agent ? -1 : 1);
   return { meter, others, found: unfinished.length ? { why: 'unfinished', digest: digest(unfinished.map(row => row.agent)), show: { unfinished } } : null };
 }
-const stopOf = (step, s, ran) => step.stop !== FROM_OUTPUT ? step.stop(s) : ran?.found ?? null;
+const stopOf = (step, s, o, ran) => step.stop !== FROM_OUTPUT ? step.stop(s, o) : ran?.found ?? null;
 
 async function runStep(step, s, { o, commands }) {
   const place = stepsOf(s).findIndex(entry => entry.name === step.name) + 1, folder = commands.claim(), meter = join(folder, 'METER.json');
@@ -38,12 +38,12 @@ async function runStep(step, s, { o, commands }) {
 }
 
 // `steps(s)`: the chain's own steps; `passes(why)`: whether --past may pass that stop; `enter(step, s, { ran, stop, skipped })`: told of each step, again when its stop changed;
-// `gathers(step)`: its stop waits until the steps like it are through; `wants(step, s)`: the stop of a step the PM gave nothing to run with.
+// `gathers(step)`: its stop waits until the steps like it are through; `leaving(s)`: told of the state each other step starts from, once no gathered stop is left; `wants(step, s)`: the stop of a step the PM gave nothing to run with.
 // `ran` of the meter holds `meter`, what it printed, `found`, its stop or null, passed or not, and `others`, the unfinished agents left out of it.
 // Resolves to { end, s, step, ... }: 'ended'; 'stopped' with stops: [{ step, stop, ran }]; 'failed' with reason, code, ran and conflict; 'signal'.
-export async function walk({ o, read, steps, commands, passes, enter, gathers = () => false, wants = () => null }) {
+export async function walk({ o, read, steps, commands, passes, enter, gathers = () => false, leaving = () => {}, wants = () => null }) {
   const stops = new Map(), entered = new Set(), made = new Set(), stopped = s => ({ end: 'stopped', s, stops: [...stops.values()] });
-  const pending = (step, s, ran) => { const stop = stopOf(step, s, ran); return stop && !(passes(stop.why) && o.past.includes(pastOf(step, stop))) ? stop : null; };
+  const pending = (step, s, ran) => { const stop = stopOf(step, s, o, ran); return stop && !(passes(stop.why) && o.past.includes(pastOf(step, stop))) ? stop : null; };
   // A verdict can come or change while the walk is elsewhere: every gathered stop is decided again on the state the next command starts from.
   const recheck = s => { for (const step of steps(s).filter(gathers)) {
     const before = stops.get(step.name), stop = !step.applies(s) || over(step, s, o) ? null : pending(step, s) ?? (step.done(s, o) ? null : wants(step, s));
@@ -58,6 +58,7 @@ export async function walk({ o, read, steps, commands, passes, enter, gathers = 
     if (!(step && gathers(step))) recheck(s);
     if (stops.size && !(step && gathers(step))) return stopped(s);
     if (!step) return { end: 'ended', s, made };
+    if (!gathers(step)) leaving(s);
     entered.add(step.name);
     if (!step.applies(s)) { enter(step, s, { skipped: true }); continue; }
     const conflict = step.conflict(s, o);
@@ -72,7 +73,7 @@ export async function walk({ o, read, steps, commands, passes, enter, gathers = 
         ran = await runStep(step, s, { o, commands }); s = read();
         if (step.stop === FROM_OUTPUT && !ran.code) ran = { ...ran, ...foundIn(ran.out, s) };
         const verdict = s.reviews[step.reviewer]?.verdict;
-        stop = pending(step, s, ran) ?? (ran.code && verdict && verdict.digest !== judged ? reviewStop(s, step.reviewer) : null);
+        stop = pending(step, s, ran) ?? (ran.code && verdict && verdict.digest !== judged ? reviewStop(s, step.reviewer, o) : null);
         if (!stop && ran.code && !step.soft(s, ran.code)) return failed(ran.words.join('\n') || `${step.name} ended with exit ${ran.code} and said nothing`, ran.code);
         if (step.reviewer) made.add(step.reviewer);
       }

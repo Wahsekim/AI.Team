@@ -4,10 +4,11 @@ import { engineReturn } from '../loop/task-output.mjs';
 import { readJSON } from './batch-files.mjs';
 import { shellWord } from './batch-limits.mjs';
 import { commandsOf } from './chain-child.mjs';
-import { orNamed, refusalOf, reporterOf } from './chain-report.mjs';
+import { recordPassed } from './amber-concerns.mjs';
+import { concernsLeft, orNamed, refusalOf, reporterOf } from './chain-report.mjs';
 import { chainState, reviewCallsOf, unwrittenLines } from './chain-state.mjs';
-import { stepsOf } from './chain-steps.mjs';
-import { COMMAND, clip, shown, typed } from './chain-summary.mjs';
+import { passedAmbers, stepsOf } from './chain-steps.mjs';
+import { COMMAND, clip, reasons, shown, typed } from './chain-summary.mjs';
 import { fits, needed, withPast } from './chain-past.mjs';
 import { over, reviewStop, walk } from './chain-walk.mjs';
 import { passable } from './chain-ways.mjs';
@@ -23,6 +24,10 @@ function parse(argv) {
   for (let i = 0; i < argv.length; i++) {
     const flag = argv[i], value = argv[i + 1];
     if (!flag.startsWith('--')) { files.push(flag); o.again.push(flag); continue; }
+    if (flag === '--pass-amber') {
+      if (o.passAmber) return null;
+      o.passAmber = true; o.again.push(flag); continue;
+    }
     if (flag === '--past') {
       const past = value === undefined ? null : withPast(o.past, value);
       if (!past) return null;
@@ -91,7 +96,7 @@ function yoursOf({ s, o, runId, reviews, prompts, ways, instance }) {
   const unreviewed = reviews.length ? [] : s.after.record.holdAll ? [held] : s.open ? ['no ticket needs a review. Yours now: commit'] : [];
   return [...dispatch, ...(calls.length ? ['each reviewer call needs a lifecycle entry, unless it has one: lifecycle-entry.mjs open with', ...calls] : []),
     ...(unwritten.length ? ['lifecycle entries of external answers the kit has not written:', ...unwritten.map(line => `  ${line}`)] : []),
-    ...ways.flatMap(way => [`before resolve, decide on review-${way.name} (${way.why}):`, ...way.lines.map(line => `  ${line}`)]), ...unreviewed];
+    ...ways.flatMap(way => [`before resolve, decide on review-${way.name} (${way.why}):`, ...(way.why === 'amber' ? way.unchecked : []), ...way.lines.map(line => `  ${line}`)]), ...unreviewed, ...concernsLeft(o.root, runId)];
 }
 function ended({ s, made }, { o, runId, next, reporter }) {
   const { report, failed, missing, waysOf } = reporter, instance = shellWord(shown(o.root)), undone = missing(s, closing(s));
@@ -99,8 +104,9 @@ function ended({ s, made }, { o, runId, next, reporter }) {
   const reviews = s.aborted ? [] : Object.entries(s.reviews), prompts = reviews.filter(([, review]) => waits(review)).map(entry => promptOf(o.root, runId, entry));
   const unsealed = prompts.find(item => item.prompt === null);
   if (unsealed) return lost(unsealed, prompts, { failed, next, instance });
-  const judging = s.open ? reviews.map(([name]) => ({ name, stop: reviewStop(s, name) })).filter(({ name, stop }) => stop && !over({ name: `review-${name}` }, s)) : [];
-  const ways = judging.flatMap(({ name, stop }) => waysOf(s, { stop, reviewer: name }).map(way => ({ ...way, name })));
+  const judging = s.open ? reviews.map(([name]) => ({ name, stop: reviewStop(s, name, o) })).filter(({ name, stop }) => stop && !over({ name: `review-${name}` }, s)) : [];
+  const ways = judging.flatMap(({ name, stop }) => waysOf(s, { stop, reviewer: name }).map(way => ({ ...way, name, unchecked: reasons({ show: { unchecked: stop.show.unchecked } }) })));
+  recordPassed(o.root, runId, passedAmbers(s, o));
   const code = report({ head: `DONE${prompts.length ? `, up to the dispatch of ${prompts.map(item => item.name).join(', ')}` : ''}`, code: judging.length ? 2 : 0,
     yours: yoursOf({ s, o, runId, reviews, prompts, ways, instance }) });
   for (const { name, brief, prompt } of prompts) {

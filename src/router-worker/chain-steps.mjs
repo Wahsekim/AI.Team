@@ -5,17 +5,18 @@ import { KitError } from './kit-error.mjs';
 import { digest as digestOf } from '../loop/contracts.mjs';
 import { declinedIn } from './owner-step.mjs';
 import { decidedIn } from './output-sizes.mjs';
+import { short } from './chain-summary.mjs';
 import { wordsConflict } from '../loop/monitoring-attestation.mjs';
 
 // The steps of a batch after the engine, in the order of the runbook ("The order of a batch"), judged on a state of chain-state.mjs.
 // { name, command: 'close' | 'finish', runbook: the row of that order, applies(s), argv(s, o): the script and its arguments,
 //   refuse(s, o): why the step may not run although it is not done, or null; conflict(s, o): why what `o` gives cannot stand beside what is on
 //   record, done or not, or null; reviewer: whose step it is,
-//   done(s, o), soft(s, exit): an exit other than 0 the records explain, stop(s): { why, digest, show } | null, show: paths into s,
+//   done(s, o), soft(s, exit): an exit other than 0 the records explain, stop(s, o): { why, digest, show } | null, show: paths into s,
 //   answered(s): { why, digest, said } | null: the stop `limit` as far as the owner declined what the record proposes, with a sentence for each such value,
 //   ended(s, o): whether a record that follows from the PM's answer, or what `o` gives now, ends that stop without --past. A settlement of an open batch answers none,
 //   asked(o): whether the PM asked for the step, idle(s): what the summary says of a step that does not apply }
-// `o`: what the PM gives: root, past (each `<step>:<digest8>` whose stop the PM passed), result, attestation, observer, coverage, q3, q4, notes, agents (id by reviewer), notVerified, session, meter,
+// `o`: what the PM gives: root, past (each `<step>:<digest8>` whose stop the PM passed), passAmber, result, attestation, observer, coverage, q3, q4, notes, agents (id by reviewer), notVerified, session, meter,
 //   pushed (<remote>/<branch>), pipeline ('passed' | 'failed'), merged (true or a ref), note,
 //   tip(): the commit `pushed` names now, or null when Git cannot say. Asked only after a failed pipeline.
 // `digest` in a stop: of the record the stop was read from, with `why` where an answer uncovers another stop of that record. A part of the state that is unknown is never done and still applies.
@@ -61,16 +62,27 @@ const judged = ({ brief, verdict }) => verdict !== null && (verdict.outcome !== 
 // A refused report needs another brief; one not judged yet is not made again.
 const briefed = review => read(review) && (judged(review) ? review.verdict.outcome !== 'refused' : review.route === 'internal');
 const briefStop = review => read(review) && review.failedRuns.length ? { why: 'verification-failed', digest: review.brief.digest, show: { failedRuns: review.failedRuns } } : null;
-function reviewStop(review) {
-  if (!read(review) || !judged(review)) return null;
-  const { verdict, dialogue, failedRuns } = review, { tickets, refusals } = verdict, stopped = (why, digest = verdict.digest) => ({ why, digest, show: { tickets, refusals, failedRuns } });
-  if (dialogue.state === 'objected') return stopped('objected', dialogue.digest);
-  if (verdict.outcome !== 'accepted') return stopped(verdict.outcome);
-  if (verdict.provisional && tickets.some(item => item.verdict === 'rejected')) return stopped('high-finding');
-  // `resolve` finalizes what the PM let pass; a second answer leaves an AMBER beside it undecided.
-  if (verdict.finalizes !== 'resolve' && tickets.some(item => item.item === 'AMBER')) return stopped('amber');
-  return briefStop(review);
+// What stops a judged review before its AMBER tickets do, or null.
+function stopBeforeAmber({ verdict, dialogue }) {
+  if (dialogue.state === 'objected') return 'objected';
+  if (verdict.outcome !== 'accepted') return verdict.outcome;
+  return verdict.provisional && verdict.tickets.some(item => item.verdict === 'rejected') ? 'high-finding' : null;
 }
+// `resolve` finalizes what the PM let pass; a second answer leaves an AMBER beside it undecided.
+const ambersOf = review => review.verdict.finalizes === 'resolve' ? [] : review.verdict.tickets.filter(item => item.item === 'AMBER');
+const passes = (item, o) => Boolean(o.passAmber && item.finding?.trim()) && !item.notChecked?.length;
+function reviewStop(review, o = {}) {
+  if (!read(review) || !judged(review)) return null;
+  const { verdict, dialogue, failedRuns } = review, { tickets, refusals } = verdict, first = stopBeforeAmber(review), held = first ? [] : ambersOf(review).filter(item => !passes(item, o));
+  if (!first && !held.length) return briefStop(review);
+  const unchecked = o.passAmber && held.length ? { unchecked: held.map(({ id, notChecked }) => ({ id, notChecked })) } : {};
+  return { why: first ?? 'amber', digest: first === 'objected' ? dialogue.digest : verdict.digest, show: { ...unchecked, tickets, refusals, failedRuns } };
+}
+// Whether nothing but an AMBER is left to decide: a HIGH holds back the AMBER beside it until --past passes that stop.
+const downToAmber = (reviewer, review, o) => { const first = stopBeforeAmber(review); return !first || (first === 'high-finding' && o.past.includes(`review-${reviewer}:${short(review.verdict.digest)}`)); };
+// The AMBER tickets --pass-amber lets pass now: none once the reviews are resolved, since the PM may have passed those by hand.
+export const passedAmbers = (s, o) => !o.passAmber || !reviewing(s) || resolved(s) ? [] : Object.entries(s.reviews).filter(([reviewer, review]) => read(review) && judged(review) && downToAmber(reviewer, review, o))
+  .flatMap(([reviewer, review]) => ambersOf(review).filter(item => passes(item, o)).map(({ id, finding }) => ({ reviewer, ticket: id, finding })));
 
 function settleStop(s) {
   const { settlement } = s;
@@ -101,7 +113,7 @@ const STEPS = Object.freeze([
     argv: (s, o) => batch('review-brief', o, '--reviewer', reviewer, ...(o.past?.some(past => past.startsWith(`brief-${reviewer}:`)) && s.reviews[reviewer].route === 'unclaimed' ? ['--dispatch'] : [])),
     done: s => briefed(s.reviews[reviewer]), stop: s => read(s.reviews[reviewer]) && judged(s.reviews[reviewer]) ? null : briefStop(s.reviews[reviewer]), ended: resolved, show: [`reviews.${reviewer}.brief.attempt`, `reviews.${reviewer}.route`] }),
   reviewer => rootStep({ name: `review-${reviewer}`, reviewer, command: 'finish', runbook: 5, applies: reviewing, argv: (s, o) => batch('review', o, '--reviewer', reviewer, '--agent', o.agents[reviewer]),
-    done: s => read(s.reviews[reviewer]) && judged(s.reviews[reviewer]), stop: s => reviewStop(s.reviews[reviewer]), ended: resolved, show: [`reviews.${reviewer}.verdict.attempt`, `reviews.${reviewer}.verdict.tickets`] }),
+    done: s => read(s.reviews[reviewer]) && judged(s.reviews[reviewer]), stop: (s, o) => reviewStop(s.reviews[reviewer], o), ended: resolved, show: [`reviews.${reviewer}.verdict.attempt`, `reviews.${reviewer}.verdict.tickets`] }),
   rootStep({ name: 'resolve', command: 'finish', runbook: 5, applies: s => reviewing(s) && s.flagged !== false, argv: (s, o) => batch('resolve', o, '--read', s.verdictsRead ?? 'unreadable'), done: s => read(s.resolution),
     stop: ({ resolution }) => read(resolution) && resolution.record.removed.length
       ? { why: resolution.record.commits.length ? 'held' : 'none-left', digest: resolution.record.digest, show: { held: resolution.record.removed, commits: resolution.record.commits } } : null, ended: archived,

@@ -1,4 +1,4 @@
-import { readFileSync, mkdirSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { appendToLedger } from './ledger-append.mjs';
 import { digest } from '../loop/contracts.mjs';
@@ -8,6 +8,7 @@ import { intact, Refusal } from './batch-record.mjs';
 import { said } from './review-judge.mjs';
 import { countedOf, scanLines, SCAN_FILE } from './review-periodic.mjs';
 import { deliveryOf } from './batch-deliver.mjs';
+import { sealedLines } from './sealed-lines.mjs';
 import { ORIGIN } from './review-triggers.mjs';
 
 // ADR 0011, amendment of 2026-12-15: the PM's decision on each candidate of an accepted deepening scan, and the tickets a queued
@@ -27,16 +28,7 @@ const key = (scan, candidate) => `${scan} ${candidate}`;
 const accepted = (scans, id) => scans.find(line => line.id === id && line.outcome === 'accepted');
 const ids = line => line.candidates.map(item => item.id).join(', ');
 
-export function decisionLines(instance) {
-  let text; try { text = readFileSync(join(instance, DECISIONS_FILE), 'utf8'); } catch (error) { need(error?.code === 'ENOENT', `${DECISIONS_FILE} could not be read (${error?.code})`); return []; }
-  const kept = text.split('\n').filter(Boolean).map(line => { try { return JSON.parse(line); } catch { return null; } });
-  // A number JSON reads and the seal cannot write (1e999) is a changed line like any other.
-  const whole = line => { try { return intact(line, STAGE); } catch { return false; } };
-  need(kept.at(-1) !== null || kept.slice(0, -1).some(line => !whole(line)), `The last line of ${DECISIONS_FILE} is incomplete, a write that did not finish; remove that line and decide again`);
-  need(!text || text.endsWith('\n'), `The last line of ${DECISIONS_FILE} has no line end; add it, so that the next decision starts a line of its own`);
-  need(kept.every(whole), `${DECISIONS_FILE} was changed; restore it`);
-  return kept;
-}
+const decisionLines = instance => sealedLines(instance, DECISIONS_FILE, STAGE);
 // The current decision on each candidate, by scan and candidate id.
 export const decisionsOf = instance => new Map(decisionLines(instance).map(line => [key(line.scan, line.candidate), line]));
 export const decisionOf = (decided, scan, candidate) => decided.get(key(scan, candidate));

@@ -19,9 +19,13 @@ function rowHtml(row) {
   return `<tr data-yield="${esc(row.reviewer)}"><th scope="row">${esc(named(row.reviewer))}${row.external ? `<span class="muted">, ${S.external}</span>` : ''}</th><td>${S.kind[row.kind]}</td>${cells.map(cell => `<td class="num">${cell}</td>`).join('')}</tr>`
 }
 
-export function reviewYieldBlock({ rows, problems }) {
-  if (!rows.length && !problems.length) return ''
-  const table = rows.length ? `<div class="yield-scroll"><table><thead><tr>${S.columns.map(label => `<th scope="col">${label}</th>`).join('')}</tr></thead><tbody>${rows.map(rowHtml).join('')}</tbody></table></div>` : ''
-  const notes = [...(rows.length ? [S.upheld] : []), ...(rows.some(row => row.external) ? [S.externalUnit] : []), ...(problems.length ? [S.problems(problems.map(esc).join(', '))] : [])]
-  return `<div class="review-yield"><div class="section-label">${S.title}</div>${table}<div class="muted">${notes.map(note => `<p>${note}</p>`).join('')}</div></div>`
+const headed = (columns, rows) => `<div class="yield-scroll"><table><thead><tr>${columns.map(label => `<th scope="col">${label}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table></div>`
+const concernHtml = entry => `<tr data-concern><th scope="row">${esc(entry.runId)}</th><td>${esc(entry.ticket)}</td><td>${esc(named(entry.reviewer))}</td><td style="width:100%;white-space:normal;overflow-wrap:anywhere">${esc(entry.finding)}</td></tr>`
+
+export function reviewYieldBlock({ rows, problems, concerns = [] }) {
+  if (!rows.length && !problems.length && !concerns.length) return ''
+  const table = rows.length ? headed(S.columns, rows.map(rowHtml)) : ''
+  const open = concerns.length ? `<div class="section-label">${S.concerns.title(concerns.length)}</div>${headed(S.concerns.columns, concerns.map(concernHtml))}` : ''
+  const notes = [...(rows.length ? [S.upheld] : []), ...(rows.some(row => row.external) ? [S.externalUnit] : []), ...(concerns.length ? [S.concerns.note] : []), ...(problems.length ? [S.problems(problems.map(esc).join(', '))] : [])]
+  return `<div class="review-yield"><div class="section-label">${S.title}</div>${table}${open}<div class="muted">${notes.map(note => `<p>${note}</p>`).join('')}</div></div>`
 }

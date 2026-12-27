@@ -830,6 +830,19 @@ goes to the owner), and were not put to the owner one by one.
   ticket then waited for the owner, while a finding never contested only
   rejected it.
 
+## Note on decision 3 (2026-12-27)
+
+- **What changed.** The owner decided that an AMBER passes without a stop in a
+  count-directed run. The PM gives `close` and `finish` `--pass-amber` there.
+  An AMBER ticket that also has a rule `not-checked` still stops, because the
+  record does not say whether the concern is about that rule. So does one whose
+  concern the record holds no text of: there would be nothing to list.
+- **What is kept.** Each concern passed so is a sealed line in
+  `reviews/amber-concerns.jsonl`. The batch report and the dashboard list it
+  until the PM marks it `acted` or `declined` with a reason.
+- **Unchanged.** Decision 3 stands: the PM decides alone what to do with a LOW
+  finding. Without the flag an AMBER stops `close` and `finish` as before.
+
 ## Review
 
 Reviewed by Codex (external reviewer) on 2026-12-16: 9 HIGH findings accepted,

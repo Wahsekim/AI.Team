@@ -3,11 +3,12 @@ import { resolve } from 'node:path';
 import { plain, readJSON } from './batch-files.mjs';
 import { shellWord } from './batch-limits.mjs';
 import { commandsOf } from './chain-child.mjs';
-import { orNamed, refusalOf, reporterOf } from './chain-report.mjs';
+import { recordPassed, withConcernsNow } from './amber-concerns.mjs';
+import { concernsLeft, orNamed, refusalOf, reporterOf } from './chain-report.mjs';
 import { chainState, reviewCallsOf, tipOf, unwrittenLines } from './chain-state.mjs';
 import { awaitsPush, deliveryIn, misnamed, moreOf, waitsFor, yoursNext } from './chain-delivery.mjs';
 import { fits, needed, undoneIn, withPast } from './chain-past.mjs';
-import { stepsOf, FROM_OUTPUT } from './chain-steps.mjs';
+import { passedAmbers, stepsOf, FROM_OUTPUT } from './chain-steps.mjs';
 import { clip, shown, typed, within } from './chain-summary.mjs';
 import { walk } from './chain-walk.mjs';
 import { passable } from './chain-ways.mjs';
@@ -23,6 +24,7 @@ function parse(words) {
   if (!argv) return null;
   const single = { '--run': 'run', '--instance': 'root', '--session': 'session', '--not-verified': 'notVerified' }, o = { agents: {}, past: [] };
   for (let i = 0; i < argv.length; i += 2) {
+    if (argv[i] === '--pass-amber' && !o.passAmber) { o.passAmber = true; i -= 1; continue; }
     const flag = argv[i], value = argv[i + 1], [, review, agent] = REVIEW.exec(value) ?? [];
     if (value === undefined) return null;
     if (flag === '--review' && review && !Object.hasOwn(o.agents, review)) o.agents[review] = agent;
@@ -41,7 +43,7 @@ function nearer(o) {
 }
 
 // A step the PM did not ask for still stops the chain where its record does.
-const finishing = (s, o) => stepsOf(s).filter(step => step.command === 'finish' && (step.asked(o) || step.stop(s)));
+const finishing = (s, o) => stepsOf(s).filter(step => step.command === 'finish' && (step.asked(o) || step.stop(s, o)));
 const pastsAt = (s, o) => ({ chain: 'finish', steps: finishing(s, o), o });
 
 function refusedAtStart(s, o) {
@@ -60,8 +62,8 @@ function lineOf(s, o, pasts, more = moreOf(s, o)) {
   const reviews = steps.filter(step => step.reviewer && !steps.find(entry => entry.name === 'resolve').done(s, o)).flatMap(step => {
     const again = s.reviews[step.reviewer].verdict?.outcome === 'refused' && step.done(s, o);
     return again || open(step) ? ['--review', `${step.reviewer}=${again ? '<agent id>' : o.agents[step.reviewer] ?? '<agent id>'}`] : []; });
-  const kept = pasts.filter(past => needed(past, s, pastsAt(s, o)));
-  const line = typed(['rw-batch.mjs', 'finish', '--run', s.runId, '--instance', o.root, '--session', o.session, ...reviews, ...kept.flatMap(past => ['--past', past])], o.as);
+  const kept = pasts.filter(past => needed(past, s, pastsAt(s, o))), passing = o.passAmber && steps.some(step => step.name === 'resolve' && open(step)) ? ['--pass-amber'] : [];
+  const line = typed(['rw-batch.mjs', 'finish', '--run', s.runId, '--instance', o.root, '--session', o.session, ...reviews, ...passing, ...kept.flatMap(past => ['--past', past])], o.as);
   return orNamed(line + more, `the same finish command${o.moved ? ' from the folder you ran it in' : ''}, with ${pastsSaid(kept)}${more && `, and for the delivery${more}`}`);
 }
 
@@ -74,7 +76,7 @@ function escalatedLine(s, o) {
 }
 // What the line of a step adds: the stop it went past, and what its command said that the records do not hold. `warned` collects what `commit` left to the PM.
 const detailOf = (o, warned) => (step, s, { ran, stop }) => {
-  const others = ran?.others ?? [], passed = stop ? null : step.stop === FROM_OUTPUT ? ran?.found?.why : step.stop(s)?.why;
+  const others = ran?.others ?? [], passed = stop ? null : step.stop === FROM_OUTPUT ? ran?.found?.why : step.stop(s, o)?.why;
   const marks = passed ? [`its stop (${passed}) was passed`] : [], more = {};
   if (step.name === 'resolve' && stop) marks.push(...escalatedLine(s, o));
   if (step.name === 'commit' && ran) {
@@ -110,10 +112,10 @@ function yoursOf(s, o, warned) {
   const root = shellWord(shown(o.root)), line = (command, rest) => `  ${typed(['rw-batch.mjs', command])} --instance ${root} --run ${s.runId}${rest}`;
   const commit = s.commit.record, { upkeep } = s.settlement.record, last = s.delivery.record?.state;
   const calls = reviewCallsOf(o.root, s), unwritten = unwrittenLines(calls, s.runId, o.root), entries = calls.filter(call => !call.external && call.entry !== 'closed').map(call => `${call.reviewer} attempt ${call.attempt} (${call.entry})`);
-  const next = stepsStanding(upkeep).map(text => `  ${text}`);
+  const next = withConcernsNow(o.root, stepsStanding(upkeep)).map(text => `  ${text}`);
   const deliver = last ? [`delivery: ${last} is on record`, ...yoursNext(s, more => lineOf(s, o, o.past, more))] : !awaitsPush(s) ? []
     : [`push ${commit.branch} if the owner approved it, git fetch, then:`, `  ${lineOf(s, o, o.past, ' --pushed "<remote>/<branch>"')}`];
-  return [...(warned.length ? ['what commit warned of:', ...warned.map(text => `  ${text}`)] : []), ...escalatedLine(s, o), ...(entries.length ? [`lifecycle entries of reviewer calls that are not closed (lifecycle-entry.mjs): ${entries.join(', ')}`] : []),
+  return [...(warned.length ? ['what commit warned of:', ...warned.map(text => `  ${text}`)] : []), ...escalatedLine(s, o), ...concernsLeft(o.root, s.runId), ...(entries.length ? [`lifecycle entries of reviewer calls that are not closed (lifecycle-entry.mjs): ${entries.join(', ')}`] : []),
     ...(unwritten.length ? ['lifecycle entries of external answers the kit has not written:', ...unwritten.map(line => `  ${line}`)] : []),
     ...(commit?.left.length ? [`${commit.left.length} path(s) are left in the work tree:`, line('left', '')] : s.aborted ? ['nothing was committed. Unless you have run it:', line('left', '')] : []),
     ...(next.length ? ['upkeep:', ...within(next, 6, 2000)] : []), ...deliver];
@@ -133,7 +135,7 @@ export async function runFinish(argv, usage) {
     const refused = refusedAtStart(read(), o);
     if (refused) return refuse(refused);
     const wants = step => step.reviewer && !o.agents[step.reviewer] ? { why: 'no-verdict', digest: '', show: {} } : null;
-    const result = await walk({ o, read, steps: now => finishing(now, o), commands, enter, wants, passes: why => passable('finish', why), gathers: step => Boolean(step.reviewer) });
+    const result = await walk({ o, read, steps: now => finishing(now, o), commands, enter, wants, passes: why => passable('finish', why), gathers: step => Boolean(step.reviewer), leaving: now => recordPassed(o.root, o.run, passedAmbers(now, o)) });
     if (result.end !== 'ended') return concluded(result);
     return missing(s, finishing(s, o)) ?? report({ head: `DONE${warned.length ? ' with a warning of commit' : ''}${waitsFor(s)}`, code: 0, yours: ['yours now:', ...yoursOf(s, o, warned)] });
   } catch (error) { return faulted(error); }
