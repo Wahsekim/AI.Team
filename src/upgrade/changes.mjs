@@ -1,23 +1,25 @@
 import { createHash } from 'node:crypto';
-import { lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { git, gitRun } from '../router-worker/lease.mjs';
 
-// Which uncommitted files of the instance the upgrade wrote. That can be told only while the pin runs, so it is recorded
-// for the run that commits: { from, to, written: { <path>: <hash> }, team: [<path>], checked }.
-// `team`: the paths with an uncommitted change from before a pin, or from during one without the pin naming them.
-// `checked`: step 7 is passed.
+// The upgrade that is not finished: { from, to, written: { <path>: <hash> }, team: [<path>], checked }. Step 4 writes it,
+// because who wrote a file can be told only while the pin runs. Step 8 removes it once nothing of the upgrade is left to commit.
+// `from`: the kit commit before the upgrade. An upgrade to a later commit takes it over while step 7 is not passed.
+// `written`: what the pins wrote. `team`: the paths with an uncommitted change from before a pin, or from during one
+// without the pin naming them. `checked`: step 7 is passed for `to`. It does not end the upgrade.
 export const SCRATCH = '.rw-chain', REVIEW_FILE = 'kit-upgrade-review.md', ENGINE = '.claude/workflows/run-n-rounds.js';
 const RECORD = join(SCRATCH, 'upgrade.json'), STAGE_TIMEOUT_MS = 600000;
 // What pin-kit.sh and the scripts it runs print for a file they wrote.
 const NAMED = /^(?:DONE|UPDATED) - (.+?)(?:: .*)?$|^ignored: added \S+ to .*?(\.gitignore), /gm;
 const TICKED = /^- \[[xX]\] ((.+?) <- kit\/\S+ \([^)]*\))/gm;
 
+const digest = (content, mode) => createHash('sha256').update(content).update(String(mode & 0o777)).digest('hex');
 function hashOf(root, path) {
   const at = join(root, path), entry = lstatSync(at, { throwIfNoEntry: false });
   if (!entry) return 'gone';
   if (entry.isDirectory()) return git(at, 'rev-parse', 'HEAD')?.trim() ?? 'folder';
-  return createHash('sha256').update(entry.isSymbolicLink() ? `link ${readlinkSync(at)}` : readFileSync(at)).update(String(entry.mode & 0o777)).digest('hex');
+  return digest(entry.isSymbolicLink() ? `link ${readlinkSync(at)}` : readFileSync(at), entry.mode);
 }
 
 // The uncommitted paths of the instance, relative to it, each with a hash of what it holds.
@@ -43,7 +45,7 @@ export function recordChecked(root, to) {
 // The pin names every file it writes except kit.lock and the engine copy, which docs/upgrade.md names.
 export const namedBy = out => new Set(['kit.lock', ENGINE, ...[...out.matchAll(NAMED)].map(([, file, ignore]) => file ?? ignore)]);
 export function recordWritten(root, { from, to, before, after, named }) {
-  const kept = readRecord(root), earlier = kept?.from === from ? kept : { written: {}, team: [] };
+  const kept = readRecord(root), earlier = kept ?? { written: {}, team: [] };
   const theirs = [...before].filter(([path, hash]) => earlier.team.includes(path) || earlier.written[path] !== hash);
   const during = [...after].filter(([path, hash]) => before.get(path) !== hash);
   const team = [...theirs, ...during.filter(([path]) => !named.has(path))].map(([path]) => path).filter(path => path !== 'kit');
@@ -58,13 +60,20 @@ function portedNow(root) {
   return new Set([...ticked(now)].filter(([item]) => !before.has(item)).map(([, file]) => file));
 }
 
-// `open`: the upgrade is not committed. Afterwards only what the commit left out is the upgrade's.
+// The last commit holds what the pin wrote, so a change to the file is a later one.
+function landed(root, path, hash) {
+  const held = git(root, 'show', `HEAD:./${path}`), entry = lstatSync(join(root, path), { throwIfNoEntry: false });
+  return held !== null && digest(held, entry?.mode ?? 0o644) === hash;
+}
+const isKitEngine = root => existsSync(join(root, ENGINE)) && readFileSync(join(root, ENGINE)).equals(readFileSync(join(root, 'kit', ENGINE)));
+
 // `mixed`: files the commit would take that hold a change of the team.
-export function toCommit(root, { to, open }) {
-  const changed = uncommitted(root), record = readRecord(root), { written, team } = record?.to === to ? record : { written: {}, team: [] };
-  const ported = open ? portedNow(root).add(REVIEW_FILE) : new Set();
-  const foreign = ([path, hash]) => path !== 'kit' && (team.includes(path) || (!ported.has(path) && written[path] !== hash));
-  const own = entry => ['kit', 'kit.lock'].includes(entry[0]) || ported.has(entry[0]) || (Object.hasOwn(written, entry[0]) && (open || !foreign(entry)));
+export function toCommit(root, to) {
+  const changed = uncommitted(root), record = readRecord(root), open = record?.to === to, { written, team } = open ? record : { written: {}, team: [] };
+  const ported = open ? portedNow(root) : new Set(), known = new Set(['kit', ...(isKitEngine(root) ? [ENGINE] : [])]);
+  if (ported.size) ported.add(REVIEW_FILE);
+  const foreign = ([path, hash]) => !known.has(path) && (team.includes(path) || (!ported.has(path) && written[path] !== hash));
+  const own = ([path]) => known.has(path) || path === 'kit.lock' || ported.has(path) || (path !== REVIEW_FILE && Object.hasOwn(written, path) && !landed(root, path, written[path]));
   const files = [...changed].filter(own), paths = entries => entries.map(([path]) => path);
   return { files: paths(files), others: paths([...changed].filter(entry => !own(entry))), mixed: paths(files.filter(foreign)) };
 }

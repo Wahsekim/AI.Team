@@ -64,11 +64,12 @@ function fetched(team) {
   return target;
 }
 
-// The kit commit the team comes from. The pin replaces kit.lock, so it is read in the instance's last commit, but a commit
-// made before step 7 was passed does not end the upgrade: until then its record counts.
+// The pin replaces kit.lock, so the pin before it is read in the instance's last commit.
+const committedPin = ({ root }) => pinOf(git(root, 'show', 'HEAD:./kit.lock'));
+// The kit commit the team comes from: that of the unfinished upgrade, unless it passed step 7 and a later commit is asked for.
 function originOf(team, target) {
-  const { root } = team, record = readRecord(root), last = pinOf(git(root, 'show', 'HEAD:./kit.lock'));
-  return record?.to === target && !(record.checked && last === target) ? record.from : last ?? record?.from ?? pinned(team);
+  const record = readRecord(team.root);
+  return record && (record.to === target || !record.checked) ? record.from : committedPin(team) ?? record?.from ?? pinned(team);
 }
 
 export function moveKit(team, found) {
@@ -77,7 +78,7 @@ export function moveKit(team, found) {
   if (head !== target && holds(head, target)) throw new Stop(`kit/ is at ${short(head)}, which already holds ${short(target)}`, 'give a later commit; this command does not go back');
   if (head !== target && !holds(target, head)) throw new Stop(`${short(target)} is no fast-forward from ${short(head)}`, NOT_FORWARD);
   // kit/ can have been moved by hand, so where it stands does not show what the team is pinned to.
-  for (const pin of [originOf(team, target), pinned(team)].filter(commit => COMMIT.test(commit))) if (!holds(target, pin)) throw new Stop(holds(pin, target)
+  for (const pin of [originOf(team, target), committedPin(team), pinned(team)].filter(commit => COMMIT.test(commit ?? ''))) if (!holds(target, pin)) throw new Stop(holds(pin, target)
     ? `the team is pinned to ${short(pin)}, which already holds ${short(target)}` : `${short(target)} is no fast-forward from the pin ${short(pin)}`, `put kit/ back with git -C kit checkout ${pin}, then give a later commit; this command does not go back`);
   if (head === target) { result(`already at ${short(target)}`); return target; }
   const moved = gitRun(kit, ['merge', '-q', '--ff-only', target]);
@@ -139,10 +140,10 @@ function logOfPlan(root) {
 }
 
 export function needSmoke(team, { from, target, checked }) {
-  const { root, kit, run, result } = team, [, word, text] = /^(PASS|WARN) - rw-smoke: (.*)$/m.exec(checked) ?? [];
+  const { root, kit, run, result } = team, record = readRecord(root), [, word, text] = /^(PASS|WARN) - rw-smoke: (.*)$/m.exec(checked) ?? [];
   if (!word) return result('not needed: no live Router/Worker team');
   if (word === 'PASS') return result(cut(text));
-  if (from === target) return result(cut(`not asked again: this upgrade is committed. The validator warns: ${text}`));
+  if (from === target || (record?.to === target && record.checked && committedPin(team) === target)) return result(cut(`not asked again: the pin is committed. The validator warns: ${text}`));
   if (!boundaryTouched(team, from, target)) return result(cut(`not needed: nothing of the runtime boundary changed since ${short(from)}. The validator warns: ${text}`));
   if (exists(join(root, SMOKE_FILE))) {
     const log = logOfPlan(root);
@@ -164,15 +165,15 @@ function usageLine(kit, from, target) {
 }
 
 export function finish({ root, kit, commit, say, result }, { from, target }) {
-  const { files, others, mixed } = toCommit(root, { to: target, open: from !== target });
+  const { files, others, mixed } = toCommit(root, target);
   recordChecked(root, target);
-  if (!files.length) { dropRecord(root); return result(`nothing left: the instance runs kit ${short(target)} and its commit is made`); }
-  const message = `chore: upgrade the kit to ${short(target)}`, paths = files.map(shellWord).join(' ');
-  const commands = [`git -C ${shellWord(root)} --literal-pathspecs add -- ${paths}`, `git -C ${shellWord(root)} --literal-pathspecs commit -m ${shellWord(message)} -- ${paths}`];
   if (others.length) {
     const list = join(root, SCRATCH, 'upgrade-other-changes.txt'); scratch(root); writeFileSync(list, `${others.join('\n')}\n`);
     say(`  Changes that are not part of the upgrade, left as they are: ${some(others)} (${list})`);
   }
+  if (!files.length) { dropRecord(root); return result(`nothing left: the instance runs kit ${short(target)} and its commit is made`); }
+  const message = `chore: upgrade the kit to ${short(target)}`, paths = files.map(shellWord).join(' ');
+  const commands = [`git -C ${shellWord(root)} --literal-pathspecs add -- ${paths}`, `git -C ${shellWord(root)} --literal-pathspecs commit -m ${shellWord(message)} -- ${paths}`];
   const both = `${some(mixed)} ${mixed.length === 1 ? 'holds' : 'hold'} a change of the team that is not the upgrade's`;
   if (commit) {
     if (mixed.length) throw new Stop(both, ['commit the change of the team first, or both together with', ...commands]);

@@ -277,3 +277,98 @@ test('a file name with a wildcard takes no other file, by the printed commands a
     assert.deepEqual(committed(f), ['.gitignore', 'agents/a*b.md', 'kit', REVIEW, 'kit.lock'].sort()); assert.deepEqual(f.status(), [' M agents/axb.md'])
   }
 })
+
+const ENGINE = '.claude/workflows/run-n-rounds.js'
+const smoked = (f, kitCommit) => write(f.root, { 'smoke/run-1.json': JSON.stringify({ evidence: { passed: true, date: '2026-01-02', runtimeVersion: '9.9.9', kitCommit } }) })
+const byHand = (f, ...paths) => { git(f.root, '-c', 'advice.addEmbeddedRepo=false', 'add', ...paths); git(f.root, 'commit', '-q', '-m', 'by hand', '--', ...paths) }
+const printed = out => out.split('\n').filter(line => /^ *git -C /.test(line))
+const runPrinted = out => { for (const command of printed(out)) { const done = spawnSync('sh', ['-c', command], { encoding: 'utf8' }); assert.equal(done.status, 0, done.stderr) } }
+
+for (const paths of [['kit.lock'], ['kit.lock', 'kit']]) test(`after a commit by hand of ${paths.join(' and ')} at the smoke stop, a later commit that leaves the boundary alone still needs the smoke`, t => {
+  const f = deployed(t), first = merged(f.upstream, 90, BOUNDARY)
+  stopped(f.up(first), 7, /the smoke is needed/); byHand(f, ...paths)
+  const later = merged(f.upstream, 91, { 'docs/new-note.md': 'note\n' })
+  stopped(f.up(later, '--commit'), 7, /the smoke is needed/)
+  stopped(f.up(later, '--commit'), 7, /the smoke is needed/)
+  smoked(f, later)
+  const done = f.up(later, '--commit'); assert.equal(done.code, 0, done.out)
+  assert.deepEqual(committed(f), ['.gitignore', 'kit', 'kit.lock']); assert.match(done.out, new RegExp(`${f.old.slice(0, 7)} -> ${later.slice(0, 7)}.*#90, #91$`, 'm'))
+})
+
+test('after an upgrade that passed the smoke, a later commit that leaves the boundary alone needs none', t => {
+  const f = deployed(t), first = merged(f.upstream, 92, BOUNDARY); smoked(f, first)
+  const ready = f.up(first); assert.equal(ready.code, 0, ready.out); runPrinted(ready.out)
+  rmSync(join(f.root, 'smoke'), { recursive: true })
+  const later = merged(f.upstream, 93, { 'docs/new-note.md': 'note\n' }), done = f.up(later, '--commit')
+  assert.equal(done.code, 0, done.out); assert.match(done.out, /^step 7, .*not needed/m); assert.deepEqual(committed(f), ['kit', 'kit.lock'])
+})
+
+test('an unfinished upgrade whose lock was committed by hand does not go back to the commit before it', t => {
+  const f = deployed(t), next = merged(f.upstream, 94, BOUNDARY), lock = f.read('kit.lock')
+  stopped(f.up(next), 7, /the smoke is needed/); byHand(f, 'kit.lock')
+  git(f.kit, 'checkout', '-q', f.old); write(f.root, { 'kit.lock': lock })
+  stopped(f.up(f.old, '--commit'), 3, new RegExp(`pinned to ${next.slice(0, 7)}, which already holds ${f.old.slice(0, 7)}`)); assert.equal(commits(f), 2)
+})
+
+// An upgrade with a ported file, its lock committed by hand at the smoke stop and its smoke passed.
+function lockCommitted(t, number) {
+  const f = deployed(t), next = merged(f.upstream, number, { ...seedChange(f), ...BOUNDARY })
+  stopped(f.up(next), 5, /1 open/); tick(f, 'ported'); appendFileSync(join(f.root, 'charter.md'), '\nA new rule.\n')
+  stopped(f.up(next), 7, /the smoke is needed/); byHand(f, 'kit.lock'); smoked(f, next)
+  return { f, next }
+}
+const LEFT = ['.gitignore', 'charter.md', 'kit', REVIEW].sort()
+
+test('a run without --commit after the smoke does not end the upgrade: --commit then takes what is left', t => {
+  const { f, next } = lockCommitted(t, 95)
+  const preview = f.up(next); assert.equal(preview.code, 0, preview.out); assert.match(preview.out, /^step 8, .*ready/m)
+  const done = f.up(next, '--commit'); assert.equal(done.code, 0, done.out); assert.deepEqual(committed(f), LEFT)
+  const again = f.up(next, '--commit'); assert.equal(again.code, 0, again.out); assert.match(again.out, /nothing left/)
+})
+
+test('a commit that fails leaves the upgrade open for the next run', t => {
+  const { f, next } = lockCommitted(t, 96), hook = join(f.root, '.git/hooks/pre-commit')
+  mkdirSync(dirname(hook), { recursive: true }); writeFileSync(hook, '#!/bin/sh\necho refused by the hook >&2\nexit 1\n', { mode: 0o755 })
+  stopped(f.up(next, '--commit'), 8, /git commit failed: refused by the hook/); assert.equal(commits(f), 2); rmSync(hook)
+  const done = f.up(next, '--commit'); assert.equal(done.code, 0, done.out); assert.deepEqual(committed(f), LEFT)
+})
+
+test('after the printed commands are run, an edit of the team to a file of the upgrade is not taken for the upgrade', t => {
+  const { f, next } = lockCommitted(t, 97), ready = f.up(next); assert.equal(ready.code, 0, ready.out); runPrinted(ready.out)
+  for (const file of LEFT.filter(path => path !== 'kit')) appendFileSync(join(f.root, file), '\n# An edit of the team.\n')
+  const again = f.up(next, '--commit'); assert.equal(again.code, 0, again.out); assert.match(again.out, /nothing left/); assert.equal(commits(f), 3)
+  assert.match(again.out, /not part of the upgrade.*\.gitignore, charter\.md, kit-upgrade-review\.md/)
+})
+
+const engineChange = f => added(f.upstream, ENGINE, '\n// A new line.\n')
+
+test('after a pin made by hand the printed commands, those of --commit too, take the changed engine copy', t => {
+  const f = deployed(t), next = merged(f.upstream, 98, engineChange(f)); smoked(f, next)
+  git(f.kit, 'fetch', '-q'); git(f.kit, 'merge', '-q', '--ff-only', next)
+  const pin = spawnSync('bash', [join(f.kit, 'scripts/pin-kit.sh'), f.root], { encoding: 'utf8', env: ENV }); assert.equal(pin.status, 0, pin.stdout + pin.stderr)
+  const refused = f.up(next, '--commit'); stopped(refused, 8, /kit\.lock holds a change of the team/); assert.equal(printed(refused.out).length, 2)
+  for (const command of printed(refused.out)) assert.ok(command.includes(ENGINE), command)
+  const ready = f.up(next); assert.equal(ready.code, 0, ready.out); runPrinted(ready.out)
+  assert.deepEqual(committed(f), [ENGINE, 'kit', 'kit.lock'])
+})
+
+test('--commit takes the engine copy a commit by hand of the pin left out', t => {
+  const f = deployed(t), next = merged(f.upstream, 99, engineChange(f)); smoked(f, next)
+  git(f.kit, 'fetch', '-q'); git(f.kit, 'merge', '-q', '--ff-only', next)
+  assert.equal(spawnSync('bash', [join(f.kit, 'scripts/pin-kit.sh'), f.root], { env: ENV }).status, 0); byHand(f, 'kit.lock', 'kit')
+  const done = f.up(next, '--commit'); assert.equal(done.code, 0, done.out); assert.deepEqual(committed(f), [ENGINE])
+})
+
+test('a run that was killed right after the pin: the next one prints commands that take the engine copy', t => {
+  const f = deployed(t), pin = 'scripts/pin-kit.sh', text = readFileSync(join(f.upstream, pin), 'utf8'), at = '\necho "RESULT: KIT-PINNED'; assert.ok(text.includes(at))
+  const next = merged(f.upstream, 100, { ...engineChange(f), [pin]: text.replace(at, () => `\nkill -9 "$PPID"${at}`) }); smoked(f, next)
+  const killed = f.up(next); assert.equal(killed.code, null, killed.out); assert.match(f.read('kit.lock'), new RegExp(next))
+  const ready = f.up(next); assert.equal(ready.code, 0, ready.out); runPrinted(ready.out)
+  assert.deepEqual(committed(f), [ENGINE, 'kit', 'kit.lock'])
+})
+
+test('an engine copy the team edited after the upgrade stops the run and is not committed', t => {
+  const f = deployed(t), next = merged(f.upstream, 101, { 'docs/new-note.md': 'note\n' }), made = f.up(next, '--commit'); assert.equal(made.code, 0, made.out)
+  appendFileSync(join(f.root, ENGINE), '\n// An edit of the team.\n')
+  stopped(f.up(next, '--commit'), 4, /engine copy was edited/); assert.equal(commits(f), 2)
+})
