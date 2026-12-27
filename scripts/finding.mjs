@@ -26,7 +26,10 @@ function parse(argv) {
   let json = false, unadopted = false
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--json' && mode === 'list') json = true
-    else if (args[i] === '--unadopted' && mode === 'list') unadopted = true
+    else if (args[i] === '--unadopted' && mode === 'list') {
+      if (unadopted) die(`--unadopted is given twice\n${USAGE}`)
+      unadopted = true
+    }
     else if (args[i] === '--instance' || OPTIONS[mode].includes(args[i])) {
       if (args[i + 1] === undefined || args[i + 1].startsWith('--')) die(`${args[i]} needs a value\n${USAGE}`)
       if (args[i] in given) die(`${args[i]} is given twice\n${USAGE}`)
@@ -58,7 +61,7 @@ const summary = ({ total, system, owner, pending }) =>
 
 const SHOWN = 20, LINE = 200
 const lineOf = item => `${item.id}  ${item.foundBy}  ${detectionLabel(item)}  ${item.title}`
-const cut = line => line.length > LINE ? `${line.slice(0, LINE - 1)}…` : line
+const cut = line => line.length > LINE ? `${line.slice(0, LINE - 1).toWellFormed().replace(/\uFFFD$/, '')}…` : line
 
 function unadoptedList(record) {
   const open = record.items.filter(item => !item.adoptions.length).reverse()
