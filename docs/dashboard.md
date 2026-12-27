@@ -583,7 +583,9 @@ replaces the note and an empty text removes it. An escalation that is not open
 takes no note. The calls are kept in `reviews/escalation-notes.jsonl`, which only
 grows. Each line records how many times the owner had lifted that escalation id
 when the note was set. A note ends when the owner lifts the block: an escalation
-raised again under the same id starts without it.
+raised again under the same id starts without it. While
+`reviews/acknowledged.jsonl` is there and cannot be read, no note is taken or
+shown.
 
 ## Quota
 

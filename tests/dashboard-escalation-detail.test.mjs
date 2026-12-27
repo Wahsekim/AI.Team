@@ -1,7 +1,7 @@
 // What an escalated ticket's owner to-do shows beside the escalation itself: the saved patch, each finding's rule and place, and the PM's note.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -133,6 +133,21 @@ test('a note ends with an acknowledgement that holds no time, and one set after 
   assert.equal(note(dir, REJECTED.id, 'Old.').status, 0)
   acknowledge(dir, REJECTED, undefined)
   lines(dir, 'reviews/escalations.jsonl', [{ ...REJECTED, kind: 'held-for-owner', at: '2026-11-25T08:00:00.000Z' }])
+  assert.deepEqual(todos(dir).map(todo => [todo.id, todo.note]), [['E2', undefined]])
+  assert.equal(note(dir, REJECTED.id, 'New.').status, 0)
+  assert.equal(todos(dir)[0].note, 'New.')
+})
+
+test('while the acknowledgements are there and cannot be read, no note is shown or taken; one set once they can be read is shown', t => {
+  const dir = instance(t), ledger = join(dir, 'reviews/acknowledged.jsonl')
+  assert.equal(note(dir, REJECTED.id, 'Old.').status, 0)
+  acknowledge(dir, REJECTED, '2026-11-24T18:00:00.000Z')
+  lines(dir, 'reviews/escalations.jsonl', [{ ...REJECTED, kind: 'held-for-owner', at: '2026-11-25T08:00:00.000Z' }])
+  renameSync(ledger, ledger + '.aside'); mkdirSync(ledger)
+  assert.deepEqual(todos(dir).map(todo => [todo.id, todo.note]), [['E2', undefined]])
+  const blind = note(dir, REJECTED.id, 'Blind.')
+  assert.equal(blind.status, 2); assert.match(blind.stderr, /reviews\/acknowledged\.jsonl cannot be read/)
+  rmSync(ledger, { recursive: true }); renameSync(ledger + '.aside', ledger)
   assert.deepEqual(todos(dir).map(todo => [todo.id, todo.note]), [['E2', undefined]])
   assert.equal(note(dir, REJECTED.id, 'New.').status, 0)
   assert.equal(todos(dir)[0].note, 'New.')
