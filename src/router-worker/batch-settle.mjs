@@ -87,8 +87,11 @@ function keep({ instance, folder, target, record, runId }) {
 // Whether the ledger, or an archive a rotation moved its lines to, holds a verdict of the run.
 const REVIEW_LINE = /^\d{4}-\d{2}-\d{2} REVIEW (\S+) /;
 function judgedIn(instance, runId) {
-  const moved = exists(join(instance, LOG_ARCHIVE)) ? readdirSync(join(instance, LOG_ARCHIVE)).filter(name => name.startsWith(DECISIONS_ARCHIVE)).map(name => join(LOG_ARCHIVE, name)) : [];
-  return [LEDGER, ...moved].some(name => readFileSync(join(instance, name), 'utf8').split('\n').some(line => REVIEW_LINE.exec(line)?.[1] === runId));
+  const names = line => REVIEW_LINE.exec(line)?.[1] === runId, linesOf = name => readFileSync(join(instance, name), 'utf8').split('\n');
+  // The ledger first: a rotation that runs meanwhile has its archive written by the time the archives are listed.
+  if (linesOf(LEDGER).some(names)) return true;
+  const moved = exists(join(instance, LOG_ARCHIVE)) ? readdirSync(join(instance, LOG_ARCHIVE)).filter(name => name.startsWith(DECISIONS_ARCHIVE)) : [];
+  return moved.some(name => linesOf(join(LOG_ARCHIVE, name)).some(names));
 }
 // abort cancels the reviews not yet judged, and a batch without a verdict has no record of verdicts. Where abort weighed a verdict,
 // or the ledger names one, that record was lost, and it is still asked for. An abort before 2026-11-26 recorded no `held`.
