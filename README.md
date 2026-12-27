@@ -125,8 +125,10 @@ kit for attended, low-sensitivity pilots that you can roll back. [SECURITY.md](S
 
 ### Upgrade the kit
 
-Fast-forward `kit/` to a reviewed commit, then run `kit/scripts/pin-kit.sh .`
-from the instance root. `pin-kit.sh` updates the files that are still unedited
+From the instance root, run
+`node kit/scripts/upgrade.mjs <reviewed-commit> --instance .` and run it again
+after each stop. It fast-forwards `kit/` to the commit and runs
+`kit/scripts/pin-kit.sh .` among its steps. `pin-kit.sh` updates the files that are still unedited
 copies of a kit seed. It lists every other file whose seed changed in
 `kit-upgrade-review.md`, and the validator fails until every item is ported or
 declined. To move an older
