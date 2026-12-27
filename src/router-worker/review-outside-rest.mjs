@@ -4,7 +4,7 @@ import { readBoundary, stateOf, closeBoundary } from './write-boundary.mjs';
 import { Refusal } from './batch-record.mjs';
 import { outsideBrief, outsideOpen, completeOutsideLedger, refuse } from './review-periodic.mjs';
 
-function openOf(instance) {
+export function openOf(instance) {
   const boundary = readBoundary(instance), id = boundary?.runId;
   return boundary && stateOf(boundary) === 'review' && boundary.periodic === true && id.startsWith('outside-') ? { id, ...outsideOpen(instance, id) } : null;
 }

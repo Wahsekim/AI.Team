@@ -8,7 +8,8 @@ import { committedOf, trusted } from './measures.mjs';
 // The tokens of the lifecycle entries no batch owns (docs/kit-measures.md, "Outside batches"). A batch owns the entries right under
 // its `### BATCH` header and the entry of each call of its reviewers, which the `- Review:` line names by run id.
 const UNIT = 'tokens (input+cache_creation) of the entries no batch owns per committed ticket';
-const HEADER = /^## \[([^\]\s]*)/, BATCH_RUN = /^### BATCH \d{4}-\d{2}-\d{2} (\S+) /gm, TEMPLATE_NUMBER = 'NNN', ROLE_MAX = 60;
+export const BATCH_RUN = /^### BATCH \d{4}-\d{2}-\d{2} (\S+) /gm;
+const HEADER = /^## \[([^\]\s]*)/, TEMPLATE_NUMBER = 'NNN', ROLE_MAX = 60;
 
 // Each `## [NNN]` header of one log with the fields under it; `engine` when it stands right under a BATCH header.
 function blocksOf(text) {

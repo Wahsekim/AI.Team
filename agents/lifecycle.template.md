@@ -118,11 +118,12 @@ Compressed one-line entries are valid closes in this mode.
 
 ## Rotation
 
-When the active file exceeds ~400 lines of entries: move closed entries to
-`agents/archive/lifecycle-<from>_<to>.md` (byte-identical, immutable), keep the
-counter line, and keep a one-line-per-entry recent-history summary for
-continuity. Reconcile any counters derived from this log (hardening counter)
-at rotation time.
+When `scripts/validate-team.sh` says this file is over its byte cap, run
+`node scripts/rotate.mjs --instance <team root>` between batches (`kit/scripts/`
+in a two-root team), then again with `--write`. It moves closed entries to
+`agents/archive/lifecycle-n<first>_<last>.md` (byte-identical, immutable) and
+keeps this header, the counter line and the markers. Reconcile any counters
+derived from this log (hardening counter) at rotation time.
 
 ---
 

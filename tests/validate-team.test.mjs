@@ -562,6 +562,31 @@ test('a charter cap restated in a review brief the kit wrote is not drift; one r
   assert.equal(code, 1, out); assert.match(out, /FAIL - drift-caps: charter cap value restated outside the charter table: 200000:\[agents\/notes\.md/)
 })
 
+test('a log over its byte cap is a WARN that names the command, never a FAIL', async () => {
+  const run = extra => withFixture({ ...COMPLETE_DEPLOYMENT, ...extra }, root => runValidator(root, '--mode', 'deployment'))
+  let { code, out } = await run({})
+  assert.equal(code, 0, out); assert.match(out, /PASS - log-caps/); assert.doesNotMatch(out, /WARN - log-caps/)
+  for (const [path, cap] of [['pm-decisions.md', 100000], ['agents/lifecycle.md', 100000], ['memory/pm.md', 40000]]) {
+    ({ code, out } = await run({ [path]: COMPLETE_DEPLOYMENT[path] + 'x'.repeat(cap) + '\n' }))
+    assert.equal(code, 0, out); assert.match(out, new RegExp(`WARN - log-caps: ${path.replace('.', '\\.')} is \\d+ bytes, over its cap of ${cap}: .*node scripts/rotate\\.mjs --instance \\.`)); assert.doesNotMatch(out, /PASS - log-caps/)
+  }
+  ({ out } = await withFixture(FRESH_KIT, root => runValidator(root)))
+  assert.match(out, /SKIP - log-caps/)
+})
+
+test('an archive of pm-decisions.md is not drift, in the root where earlier kits put it or under agents/archive/', async () => {
+  const text = '2026-11-01 est 200000 tok\n\n| S | 45-75K |\n\nmodel: sonnet\n', charter = '# Charter\n\n| Per-spawn worker cap | 200000 |\n'
+  const run = path => withFixture({ ...COMPLETE_DEPLOYMENT, 'charter.md': charter, [path]: text }, root => runValidator(root, '--mode', 'deployment'))
+  for (const path of ['pm-decisions-archive-2026-10-01_2026-10-31.md', 'agents/archive/pm-decisions-archive-2026-10-01_2026-10-31-0a1b2c3d.md']) {
+    const { code, out } = await run(path)
+    assert.equal(code, 0, out); for (const check of ['caps', 'bands', 'models']) assert.match(out, new RegExp(`PASS - drift-${check}`))
+  }
+  for (const path of ['docs/pm-decisions-archive-2026-10.md', 'pm-decisions-archive-old.md/notes.md']) {
+    const { code, out } = await run(path)
+    assert.equal(code, 1, out); for (const check of ['caps', 'bands', 'models']) assert.match(out, new RegExp(`FAIL - drift-${check}`), path)
+  }
+})
+
 test('a root given with a trailing slash is judged as the same root without it', async () => {
   const { code, out } = await withFixture(COMPLETE_DEPLOYMENT, root => runValidator(root + '//', '--mode', 'deployment'))
   assert.equal(code, 0, out); assert.match(out, /PASS - drift-models/)

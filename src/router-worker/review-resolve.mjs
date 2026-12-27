@@ -139,13 +139,14 @@ export function settleForAbort(instance) {
 export const settleAborted = (instance, ids) => owedReviews(instance, ids, settleOpen);
 // The same for plan-check, which writes nothing: a retry writes, so each open one is still owed, for the reason its abort recorded.
 export const owedByAborts = (instance, ids) => owedReviews(instance, ids, (_, recorded) => need(false, recorded));
+// The reviewers whose review in these verdicts is not finished.
+export const openIn = record => Object.values(record?.reviews ?? {}).filter(review => review?.intent || ['provisional', 'objected'].includes(review?.state)).map(review => review.reviewer);
 function owedReviews(instance, ids, finish) {
   const owed = [];
   for (const id of ids) {
     const dir = join(instance, ARCHIVE, id), keptAt = join(dir, 'reviews.json'), kept = readJSON(keptAt);
     const recorded = readJSON(join(dir, 'abandoned.json'))?.unsettled;
     if (!recorded) continue;
-    const openIn = record => Object.values(record?.reviews ?? {}).filter(review => review?.intent || ['provisional', 'objected'].includes(review?.state)).map(review => review.reviewer);
     const open = openIn(kept);
     if (kept && !open.length) continue;
     const batch = readJSON(join(dir, 'batch.json')), after = readJSON(join(dir, 'after.json'));

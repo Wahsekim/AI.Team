@@ -11,8 +11,8 @@ import { givenOf } from './batch-files.mjs';
 // interactive terminal; the first batch that runs them uses the confirmation up, so it covers that batch only.
 const LEDGER = 'pm-decisions.md', MODE_FILE = 'profiles/team-mode.json';
 export const MAX_SETUP = 10;
-const CONFIRMED = new RegExp(`^\\d{4}-\\d{2}-\\d{2} SETUP COMMANDS CONFIRMED: .*; proposal (sha256:[a-f0-9]{64}) was confirmed ${AT_TERMINAL}; commands (sha256:[a-f0-9]{64})\\.$`);
-const USED = /^\d{4}-\d{2}-\d{2} BATCH \S+ RUNS SETUP COMMANDS .*; confirmed by the owner for this batch only, proposal (sha256:[a-f0-9]{64})\.$/;
+export const CONFIRMED = new RegExp(`^\\d{4}-\\d{2}-\\d{2} SETUP COMMANDS CONFIRMED: .*; proposal (sha256:[a-f0-9]{64}) was confirmed ${AT_TERMINAL}; commands (sha256:[a-f0-9]{64})\\.$`);
+export const USED = /^\d{4}-\d{2}-\d{2} BATCH \S+ RUNS SETUP COMMANDS .*; confirmed by the owner for this batch only, proposal (sha256:[a-f0-9]{64})\.$/;
 export const OWNER_COMMAND = 'node kit/scripts/team-mode.mjs setup <SETUP.json> --instance <instance-root>   (SETUP.json: {"commands": [...every setup command of the batch]})';
 
 class Refusal extends Error {}
@@ -56,11 +56,12 @@ export function confirmSetup({ confirm, atTerminal, ...options }) {
 export function unusedSetup(instance, commands) {
   const { commandsDigest: wanted, digest: proposed } = proposalOf(commands);
   let text; try { text = readFileSync(join(instance, LEDGER), 'utf8'); } catch { return null; }
-  return text.split(/\r?\n/).reduce((open, line) => {
-    const confirmed = CONFIRMED.exec(line);
-    if (confirmed) return confirmed[2] === wanted && confirmed[1] === proposed ? confirmed[1] : open;
-    return USED.exec(line)?.[1] === open ? null : open;
-  }, null);
+  return unusedIn(text, { wanted, proposed });
 }
+export const unusedIn = (text, { wanted, proposed }) => text.split(/\r?\n/).reduce((open, line) => {
+  const confirmed = CONFIRMED.exec(line);
+  if (confirmed) return confirmed[2] === wanted && confirmed[1] === proposed ? confirmed[1] : open;
+  return USED.exec(line)?.[1] === open ? null : open;
+}, null);
 // The ledger line by which a batch uses a confirmation up; `unusedSetup` reads it.
 export const usedLine = (at, runId, tickets, proposalDigest) => `${at.slice(0, 10)} BATCH ${runId} RUNS SETUP COMMANDS for ${tickets.map(ticket => `${ticket.id} (${ticket.setupCommands.join(' | ')})`).join(', ')}; confirmed by the owner for this batch only, proposal ${proposalDigest}.\n`;

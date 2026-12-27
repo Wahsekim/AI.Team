@@ -80,6 +80,7 @@ Conflicts resolve upward in the order `CLAUDE.md` gives.
 | `scripts/owner-todo.mjs` | owner to-do list the dashboard shows: steps only the owner can run (`docs/dashboard.md`, "Owner to-do") | PM |
 | `scripts/finding.mjs` + `docs/findings.md` | findings register (`findings.json`, tracked): confirmed problems, whether the owner or the system found each first, and the signal that detects each owner finding or why none can | PM |
 | `scripts/pm-start.mjs` | start state of a team in one call: the slices of the logs the PM's load order names, the last batches, the open owner to-dos and the helper's unread hand-backs (`agents/pm.md`, "Pre-Cycle Load Order") | PM |
+| `scripts/rotate.mjs` | rotates the logs over their byte caps into `agents/archive/` (Rotation Regime, below); prints the plan, writes with `--write` | PM |
 | `scripts/helper.mjs` | starts the helper session of a team: a second session beside the PM that reads and talks, with no dispatch tool and a hook against a commit, a push or a file write outside its scratch folder; the PM starts it when the owner says `start helper` or hands a side conversation over to it (`--handoff`), the helper hands a result back through a file the PM reads when the owner names it (`--handback`, `--read-handback`), and the team's `profiles/helper.json` names the plugins that are on in it (`docs/claude-integration.md`, "Helper Session") | owner |
 | `scripts/measure-spawn.mjs` | per-subagent token meter from Claude Code transcripts (M4 fallback, lifecycle Harness Rule 9) | PM |
 | `scripts/kit-measures.mjs` + `docs/kit-measures.md` | the kit's efficiency measures (tokens per committed ticket, review rate, first-pass rate, halts) from a Router/Worker team's archived batches | PM |
@@ -120,29 +121,46 @@ Every append-only surface runs **slim-active + archive**:
 - Applies to: `agents/lifecycle.md`, `agents/lessons.md` (index + archive),
   `pm-decisions.md`, `memory/pm.md`, `messages/` (engine-emitted blocks
   included).
-- The ACTIVE file stays small enough to read every cycle (indicative caps:
-  lifecycle ~400 entry-lines, pm-decisions ~200 lines, memory ~300 lines,
-  lessons index ~150 lines).
-- Rotation moves history byte-identical to an immutable, date-ranged archive
-  file (`agents/archive/`, `memory/`, `messages/archive/`, or repo root for
-  pm-decisions), keeping a short verbatim tail or one-line summary in the
-  active file for continuity.
+- The ACTIVE file stays small enough to read every cycle. Byte caps:
+  `agents/lifecycle.md` 100,000, `pm-decisions.md` 100,000, `memory/pm.md`
+  40,000 (`src/rotate/caps.mjs`). Indicative cap: lessons index ~150 lines.
+- `scripts/validate-team.sh` (`log-caps`) WARNs when one of the three logs is
+  over its byte cap. Rotate them between batches with
+  `node scripts/rotate.mjs --instance <team root>` (`kit/scripts/` in a
+  two-root team): it prints the plan, and `--write` does it. It leaves a log
+  under its cap alone and refuses while a batch is open.
+- Rotation moves history byte-identical to an immutable archive file
+  (`agents/archive/` for the three logs, `messages/archive/`), keeping a short
+  verbatim tail in the active file for continuity.
 - Archives are immutable evidence — never rewritten, opened only when an index
   line or investigation needs them, NEVER read in full during normal cycles.
 - Counters derived from a rotated log (hardening counter) are RECONCILED at
   rotation time; the structured counter block in `memory/pm.md` is canonical.
+  The command changes no counter and prints each one that names an entry now
+  only in an archive.
 - Lifecycle-specific: monotonic `[NNN]`, one header per entry ever, no
   duplicate numbers, no second "close" headers (`agents/lifecycle.md` counter
-  rules).
+  rules). The active file keeps every entry from the oldest open one on, the
+  last `### BATCH` block, the block of a run not yet attested and reconciled,
+  and the last ten entries.
 - Engine-emitted blocks are pasted verbatim, then rotate like everything else.
 - Router/Worker team: the kit reads only the active `pm-decisions.md` and
-  `memory/pm.md`, never their archives. Rotate `pm-decisions.md` only while no
+  `memory/pm.md`. Only the rotation command reads their archives, to finish a
+  rotation that was cut off. Rotate `pm-decisions.md` only while no
   batch is open, and keep in the active file, verbatim, the newest
   `MODE SWITCH` or `LIMITS CHANGED` line that ends in `limits sha256:...` and
   every `SETUP COMMANDS CONFIRMED` line that no later `RUNS SETUP COMMANDS`
   line has used: without them the next `before` refuses until the owner
-  confirms again. In `memory/pm.md` the `## Counters` block stays in the active
-  file; only dated blocks move.
+  confirms again. Keep too the `ESCALATED` lines of open escalations, the
+  `ESCALATED` and `REVIEW ... FINAL` lines of a batch whose review is not
+  finished, and the `OUTSIDE REVIEW` lines of the open outside review, or the
+  kit writes them a second time; and the last `MODE SWITCH` line of a team that
+  is not live. The command keeps all of these, and
+  the tail of the file: the last 30,000 bytes, cut at a line start, and never
+  fewer than the last 20 lines that are not blank. In `memory/pm.md` the `## Counters` block stays in the active
+  file; only dated blocks move. A rotation of `pm-decisions.md` or
+  `memory/pm.md` leaves one `Rotated ...` line that names its archive. Leave
+  that line in place: it shows that the rotation finished.
 
 Supersede with dated entries instead of rewriting history, everywhere.
 

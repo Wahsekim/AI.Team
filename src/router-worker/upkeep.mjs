@@ -13,7 +13,7 @@ const COUNT_TRIGGER = 'LIFECYCLE_ENTRIES', COACH_STEP = 'Dispatch the Coach once
 const SETTLED = ['batch-settled', 'batch-not-metered'];
 // The Coach's wrapper may have no shell, so the PM runs the scripts and hands over their output (agents/coach.md, Lessons Regime).
 const STATS = 'the output of `bash kit/scripts/lessons-stats.sh .` and of `node kit/scripts/kit-signals.mjs --instance .` in its brief';
-const COUNTERS = { last_coaching_lifecycle_entry: "the Coach's last dispatch", last_hardening_reset_entry: 'the last completed hardening recon' };
+export const COUNTERS = { last_coaching_lifecycle_entry: "the Coach's last dispatch", last_hardening_reset_entry: 'the last completed hardening recon' };
 const readText = path => { try { return readFileSync(path, 'utf8'); } catch { return null; } };
 const readJSON = path => { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; } };
 const NNN = n => String(n).padStart(3, '0');
@@ -28,7 +28,7 @@ export function counterOf(instance, name) {
   return value === undefined ? { unreadable: raw.replace(/[ \t]#.*$/, '').slice(0, 60), line: at + 1 } : { n: value === 'none' ? 0 : Number(value) };
 }
 // The numbers of the `## [NNN]` entries in the lifecycle log and its rotated archives.
-function entryNumbers(instance) {
+export function entryNumbers(instance) {
   let archives; try { archives = readdirSync(join(instance, LIFECYCLE_ARCHIVE)).filter(name => /^lifecycle-.*\.md$/.test(name)).map(name => join(LIFECYCLE_ARCHIVE, name)); } catch { archives = []; }
   return new Set([LIFECYCLE, ...archives].flatMap(path => [...(readText(join(instance, path)) ?? '').matchAll(/^## \[(\d+)\]/gm)].map(found => Number(found[1]))));
 }

@@ -4,8 +4,10 @@ Append-only, dated. PM writes one delta block at the end of every cycle. The
 PM reads the counters block + the last few dated blocks only; cold sessions
 never read this file in full.
 Rotation: slim-active + archive (`docs/process-index.md` -> Rotation Regime).
-When past ~300 lines, rotate dated blocks to
-`memory/pm-archive-<from>_<to>.md` and keep the last 2-3 blocks verbatim.
+When `scripts/validate-team.sh` says this file is over its byte cap, run
+`node scripts/rotate.mjs --instance <team root>` between batches (`kit/scripts/`
+in a two-root team), then again with `--write`. It moves dated blocks to
+`agents/archive/` and keeps the counters and the last 2 blocks verbatim.
 
 ## Counters
 

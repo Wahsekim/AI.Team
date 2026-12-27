@@ -31,11 +31,12 @@ export function lifecycleSlice(text, count = LIFECYCLE_ENTRIES) {
 
 export const lastLines = (text, count = DECISION_LINES) => text.split('\n').filter(line => line.trim()).slice(-count);
 
+export const DATED_BLOCK = /^## \d{4}-\d{2}-\d{2}/;
 // The counters block as written, and the last dated blocks whole.
 export function memorySlice(text, count = MEMORY_BLOCKS) {
   const sections = text.split(/^(?=## )/m);
   const counters = sections.find(section => /^## Counters\b/.test(section))?.split(/^---\s*$/m)[0].trim() ?? null;
-  const dated = sections.filter(section => /^## \d{4}-\d{2}-\d{2}/.test(section));
+  const dated = sections.filter(section => DATED_BLOCK.test(section));
   return { counters, total: dated.length, blocks: dated.slice(-count).map(block => block.trim()) };
 }
 
