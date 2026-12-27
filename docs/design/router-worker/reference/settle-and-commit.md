@@ -217,8 +217,9 @@ above it.
   still read, and that trigger is passed over. `finish` leaves out the Coach
   step of such a settlement when nothing else called for it.
   `due` is true when either list holds one: the PM dispatches the Coach once
-  with all of them and the output of `bash kit/scripts/lessons-stats.sh .` and
-  of `node kit/scripts/kit-signals.mjs --instance .` in its brief (the Coach's
+  with all of them and the output of `bash kit/scripts/lessons-stats.sh .`,
+  of `node kit/scripts/kit-signals.mjs --instance .` and of
+  `node kit/scripts/finding.mjs list --unadopted --instance .` in its brief (the Coach's
   wrapper may have no shell), then sets
   `last_coaching_lifecycle_entry` to the Coach's entry and
   `coaching_triggers_queued` to 0. That drains the queue: the next
