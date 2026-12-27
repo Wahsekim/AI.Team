@@ -431,7 +431,7 @@ of its setting. Any other batch does not route: `review-brief`, `review` and
   `- Review:` line its entry needs, by the attempt the verdict will get, and
   the `lifecycle-entry.mjs open` command. The command holds the typical
   figure `before` recorded for the review, or says where to read one for an elective
-  review. The kit does not write that entry. With the setting frozen off
+  review. The kit does not open that entry; `finish` closes it. With the setting frozen off
   nothing is added.
 - **`review`.** `review --transcript` and `review --no-answer` refuse a brief
   whose current claim is external, and, while routing is on, one with no

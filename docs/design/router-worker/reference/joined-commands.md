@@ -48,8 +48,8 @@ the notice before the dispatch. With the external route on it exits 2 then
 and launches nothing, also for a reviewer that route does not serve.
 
 **`finish` replaces the next line**, and each `review` before it. It stops where
-a verdict needs you: [The chained commands](after.md#the-chained-commands). The
-lifecycle entry of each internal reviewer call stays yours to close. Use the line when
+a verdict needs you: [The chained commands](after.md#the-chained-commands). It
+closes the open lifecycle entry of each reviewer named with `--review`. Use the line when
 you run the steps by hand.
 
 **After reading every verdict**, when no ticket is rejected, you object to

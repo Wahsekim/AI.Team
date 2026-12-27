@@ -32,7 +32,7 @@ function resolutionOf(path, after) {
 // One reviewer's latest brief and verdict. `route`: who the brief is claimed for; a brief is dispatched to the internal reviewer
 // only with routing off or an internal claim (ADR 0012, decision 17).
 // `failedRuns`: the failed commands of its briefs that hold the batch, as resolve reads them. `calls`: the verdicts so far, by which attempts count.
-// `judged`: the attempts that were calls; a finalization is none. `external`: those of them the external reviewer answered.
+// `judged`: the attempts that were calls; a finalization is none. `external`: those of them the external reviewer answered. `records`: the agent's record each was judged from.
 function reviewOf({ instance, batch, briefs, holding, kept }, reviewer) {
   if (!briefs || !kept) return UNKNOWN;
   const brief = briefs.at(-1) ?? null, ids = { runId: batch.runId, reviewer, attempt: brief?.attempt };
@@ -41,6 +41,7 @@ function reviewOf({ instance, batch, briefs, holding, kept }, reviewer) {
     calls: kept.entries.filter(entry => entry.reviewer === reviewer).length,
     judged: kept.entries.filter(entry => entry.reviewer === reviewer && !entry.finalizes).map(entry => entry.attempt),
     external: kept.entries.filter(entry => entry.reviewer === reviewer && !entry.finalizes && entry.provider === 'codex').map(entry => entry.attempt),
+    records: kept.entries.filter(entry => entry.reviewer === reviewer && !entry.finalizes && entry.transcript).map(entry => ({ attempt: entry.attempt, file: entry.transcript.file })),
     verdict: finalOf(kept.entries, reviewer) ?? kept.entries.filter(entry => entry.reviewer === reviewer).at(-1) ?? null,
     dialogue: { state: reviewStateOf(kept, reviewer), digest: kept.reviews[reviewer]?.digest ?? null } }), UNKNOWN);
 }
