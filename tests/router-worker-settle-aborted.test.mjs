@@ -6,6 +6,8 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { digest } from '../src/loop/contracts.mjs';
+import { ARCHIVE } from '../src/rotate/caps.mjs';
+import { DECISIONS_ARCHIVE, datedName } from '../src/rotate/names.mjs';
 import { git } from './fixtures/router-worker/standing-team.mjs';
 import { meterOf } from './fixtures/router-worker/meter.mjs';
 import { ticket, live, runBatch, edits, transcriptOf, codePassed, withRow } from './fixtures/router-worker/review.mjs';
@@ -82,8 +84,9 @@ test('a verdict whose ledger line a rotation moved to an archive is still asked 
   writeFileSync(path, JSON.stringify({ ...earlier, digest: digest(earlier) }));
   const ledger = join(b.f.root, 'pm-decisions.md'), judged = line => line.includes(` REVIEW ${b.open.runId} `), lines = b.f.ledger().split('\n');
   assert.ok(lines.some(judged));
-  mkdirSync(join(b.f.root, 'agents/archive'), { recursive: true });
-  writeFileSync(join(b.f.root, 'agents/archive/pm-decisions-archive-2026-01-01_2026-01-01-0a1b2c3d.md'), lines.filter(judged).join('\n') + '\n');
+  const moved = lines.filter(judged).map(line => `${line}\n`), archive = join(b.f.root, ARCHIVE, datedName(DECISIONS_ARCHIVE, moved, /^(\d{4}-\d{2}-\d{2}) /));
+  mkdirSync(join(b.f.root, ARCHIVE), { recursive: true });
+  writeFileSync(archive, moved.join(''));
   writeFileSync(ledger, lines.filter(line => !judged(line)).join('\n'));
   refusedAsMissing(b.settle());
 });

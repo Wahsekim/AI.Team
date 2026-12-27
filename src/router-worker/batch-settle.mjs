@@ -9,8 +9,6 @@ import { settleEngineRun, Refusal as SettlementRefusal } from './launch-settle.m
 import { readBoundary, stateOf } from './write-boundary.mjs';
 import { BATCH_FILE, AFTER_FILE, RETURN_FILE, SETTLE_FILE, VERDICTS_FILE, EXTERNAL_FILE, REVIEW_FILE, ARCHIVE, RUN_ID, oneLine, plain, given } from './batch-files.mjs';
 import { proposedTokens } from './batch-limits.mjs';
-import { ARCHIVE as LOG_ARCHIVE } from '../rotate/caps.mjs';
-import { DECISIONS_ARCHIVE } from '../rotate/names.mjs';
 import { recordedCalls, splitIn } from './external-call-state.mjs';
 import { firstProblem, secondProblem } from './review-split.mjs';
 import { routedSetting } from './external-setting.mjs';
@@ -85,7 +83,8 @@ function keep({ instance, folder, target, record, runId }) {
   if (folder === instance && exists(home)) place(target, join(home, 'settlement.json'));
 }
 // Whether the ledger, or an archive a rotation moved its lines to, holds a verdict of the run.
-const REVIEW_LINE = /^\d{4}-\d{2}-\d{2} REVIEW (\S+) /;
+// Where src/rotate/ archives the ledger; that code is outside the runtime boundary, so the names are repeated here.
+const REVIEW_LINE = /^\d{4}-\d{2}-\d{2} REVIEW (\S+) /, LOG_ARCHIVE = 'agents/archive', DECISIONS_ARCHIVE = 'pm-decisions-archive-';
 function judgedIn(instance, runId) {
   const names = line => REVIEW_LINE.exec(line)?.[1] === runId, linesOf = name => readFileSync(join(instance, name), 'utf8').split('\n');
   // The ledger first: a rotation that runs meanwhile has its archive written by the time the archives are listed.
