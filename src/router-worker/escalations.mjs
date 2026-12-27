@@ -33,7 +33,7 @@ function secondCounts({ adverse, own, productRoot }) {
 // raised. A line already there is not written again, so a judgment that died half-way is judged again without counting twice.
 // ADR 0012, decision 11: a ticket held for the owner is escalated at its first hold; the owner's acknowledgement lifts it. An
 // acknowledgement covers the findings its escalation named: a hold by a reviewer the escalation does not name writes it again
-// under its id, and only an acknowledgement of it as it then stands lifts it.
+// under its id, and only an acknowledgement of it as it then stands lifts it. Any other outcome is added to one still open, and never opens a lifted one.
 // `outcomes`: [{ ticket, outcome: 'rejected'|'held-for-owner'|'not-obtained', finding }]; `tickets`: [{ id, paths, resume }], the paths each
 // changed and the resume its batch record froze; `findings`: the finding lines of every batch, this review's included.
 export function recordOutcomes({ instance, runId, reviewer, outcomes, tickets, findings = [], productRoot, at }) {
@@ -42,7 +42,7 @@ export function recordOutcomes({ instance, runId, reviewer, outcomes, tickets, f
   const fresh = outcomes.filter(entry => !seen.some(line => same(line.ticket, entry.ticket) && line.runId === runId && line.reviewer === reviewer))
     .map(({ ticket, outcome, finding }) => { const from = originsOf(entryOf(ticket)?.resume)[0] ?? null; return { ticket, runId, reviewer, outcome, finding, ...(from ? { resumedFrom: from } : {}), at }; });
   append(join(instance, TICKETS), fresh);
-  const all = [...seen, ...fresh], known = linesOf(join(instance, ESCALATIONS)), raised = [];
+  const all = [...seen, ...fresh], known = linesOf(join(instance, ESCALATIONS)), lifted = liftedIn(instance), raised = [];
   const names = (entry, by) => entry?.findings?.some(item => item.runId === runId && item.reviewer === by);
   // An objection can be finalized after another reviewer's rejection of the ticket, which it then makes count.
   const late = findings.filter(line => line.runId === runId && line.reviewer === reviewer && contested(line) && !outcomes.some(entry => same(entry.ticket, line.ticket)))
@@ -53,11 +53,14 @@ export function recordOutcomes({ instance, runId, reviewer, outcomes, tickets, f
     // A second time is a second batch: two reviewers rejecting the same ticket in one batch is one rejection.
     const adverse = all.filter(line => ids.some(id => same(line.ticket, id))), runIds = [...new Set(adverse.map(line => line.runId))], kinds = new Set(adverse.map(line => line.outcome));
     const id = escalationId(ticket, runId), standing = [...known, ...raised].findLast(entry => same(entry.id, id));
-    if ((runIds.length < 2 && outcome !== HELD) || names(standing, by) || (standing && outcome !== HELD)) continue;
+    const evidence = adverse.map(line => ({ ticket: line.ticket, runId: line.runId, reviewer: line.reviewer, outcome: line.outcome, finding: line.finding }));
+    if (names(standing, by)) continue;
+    if (standing && outcome !== HELD) { if (!lifted(standing)) raised.push({ ...standing, findings: evidence, at }); continue; }
+    if (runIds.length < 2 && outcome !== HELD) continue;
     const rejections = kinds.size === 1 && kinds.has('rejected') ? runIds.length : 0;
     if (rejections === 2 && !secondCounts({ adverse, productRoot, own: findings.filter(line => runIds.includes(line.runId) && ids.some(id => same(line.ticket, id))) })) continue;
     raised.push({ id, kind: runIds.length < 2 ? HELD : kinds.size > 1 ? MIXED : rejections > 2 ? THIRD : KIND[[...kinds][0]], ticket, reviewer: by, runIds, paths: entryOf(ticket)?.paths ?? [],
-      findings: adverse.map(line => ({ ticket: line.ticket, runId: line.runId, reviewer: line.reviewer, outcome: line.outcome, finding: line.finding })), at });
+      findings: evidence, at });
   }
   append(join(instance, ESCALATIONS), raised);
   // A line lost to a stop after the escalation was written is written by the next run of the same finalization.

@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { digest } from '../src/loop/contracts.mjs';
 import { closeReviewerEntry } from '../src/router-worker/reviewer-close.mjs';
-import { json, cli, close, briefed, answered, finish, finishLine, sessionOf, HIGH } from './fixtures/router-worker/chain.mjs';
+import { json, cli, close, briefed, answered, finish, finishLine, sessionOf, said, HIGH } from './fixtures/router-worker/chain.mjs';
 
 const ENTRY = 'kit/scripts/lifecycle-entry.mjs', LEDGER = 'agents/lifecycle.md', LEFT = /lifecycle entries of reviewer calls that are not closed/;
 const ready = async t => { const batch = await briefed(t); assert.equal(batch.closed.status, 0, batch.closed.stderr + batch.closed.stdout); return batch; };
@@ -76,6 +76,25 @@ test('an agent that has not ended leaves its entry open and its verdict judged, 
   saysFinished(f, agent, true);
   const ended = finish(f, runId, '--review', `code=${agent}`);
   assert.equal(ended.status, 0, ended.stderr); assert.equal(entryIn(f, number).Status, 'completed'); assert.doesNotMatch(ended.stdout, LEFT);
+});
+
+test('an unfinished agent is offered to finish again only where that closes its entry: after a HIGH and after a review not obtained, never after a refused report', async t => {
+  const OFFER = /once it has, run finish again with --review code=/, unfinished = { finished: false }, ends = (f, agent) => { appendFileSync(recordOf(f, agent), spent('msg_later', 500)); saysFinished(f, agent, true); };
+  const { f, runId } = await ready(t), first = opened(f, runId), agent = answered(f, () => null, unfinished), refused = finish(f, runId, '--review', `code=${agent}`);
+  assert.match(refused.stdout, new RegExp(`\\[${first}\\] not closed: agent ${agent} has not finished`)); assert.doesNotMatch(refused.stdout, OFFER); assert.match(handLine(refused), new RegExp(`--entry ${first} --status failed `));
+  ends(f, agent); assert.match(said(finish(f, runId, '--review', `code=${agent}`)), /The steps of close are not done/);
+  assert.equal(close(f).status, 0); const second = opened(f, runId, 2);
+  const again = finish(f, runId, '--review', `code=${agent}`);
+  assert.deepEqual(verdicts(f, runId).map(entry => entry.outcome), ['refused', 'not-obtained'], `the refused agent named again uses up the second attempt: ${again.stdout}`);
+  assert.deepEqual([first, second].map(number => entryIn(f, number).Status), ['spawned', 'spawned']);
+
+  const lost = await ready(t); opened(lost.f, lost.runId); finish(lost.f, lost.runId, '--review', `code=${answered(lost.f, () => null)}`); assert.equal(close(lost.f).status, 0);
+  const high = await ready(t);
+  for (const [{ f, runId }, attempt, change, status] of [[lost, 2, () => null, 'failed'], [high, 1, HIGH('T-1'), 'completed']]) {
+    const number = opened(f, runId, attempt), agent = answered(f, change, unfinished), run = finish(f, runId, '--review', `code=${agent}`);
+    assert.match(run.stdout, OFFER); assert.equal(entryIn(f, number).Status, 'spawned');
+    ends(f, agent); finish(f, runId, '--review', `code=${agent}`); assert.equal(entryIn(f, number).Status, status);
+  }
 });
 
 test('a ledger that cannot be written keeps neither the verdict nor the batch, and the printed command closes the entry', async t => {

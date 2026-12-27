@@ -169,6 +169,37 @@ test('a finalization that stops at the finding lines leaves no rejection for ano
   });
 });
 
+test('a reviewer interrupted after its finding lines is named, once, in the open escalation another reviewer raised meanwhile; one the owner lifted stays lifted', async t => {
+  for (const lifted of [false, true]) await t.test(lifted ? 'lifted before the retry' : 'still open', async t => {
+    const s = await sealedReview(t, { high: [['US-02', SECRET]], code: false }), { f } = s, outcomes = join(f.root, 'reviews/tickets.jsonl'), escalations = () => f.lines('reviews/escalations.jsonl');
+    const made = f.brief('code'), file = transcriptOf(f, made, { report: failing(failing(reportOf(made), 'US-01', 'kit.code.correctness'), 'US-02', 'kit.code.correctness') });
+    assert.equal(f.judge('code', file).outcome, 'accepted');
+    const answered = (reviewer, id, transcript, answer, accept) => {
+      const objected = s.object({ contested: [contest(id)] }, reviewer); assert.equal(objected.errors, undefined, JSON.stringify(objected.errors));
+      continueWith(transcript, objected.message, answerOf(objected, [{ id, answer, reason: 'It is what I read.' }]));
+      return s.answer(accept, reviewer, transcript);
+    };
+    mkdirSync(outcomes, { recursive: true });
+    assert.ok(refusal(answered('security', 'S-US-02-1', s.transcript, 'kept', ['S-US-02-1'])), 'the finalization stops after the finding lines');
+    assert.deepEqual(s.findings().map(line => line.id), ['S-US-02-1']);
+    rmSync(outcomes, { recursive: true });
+    const line = { runId: 'rw-earlier', reviewer: 'security', ticket: 'US-02', at: '2026-12-01T10:00:00.000Z' };
+    appendFileSync(outcomes, JSON.stringify({ ...line, outcome: 'rejected', finding: 'x' }) + '\n');
+    appendFileSync(join(f.root, 'reviews/findings.jsonl'), JSON.stringify({ ...line, briefAttempt: 1, id: 'S-US-02-1', rule: 'kit.sec.dependency', file: 'src/other.js', line: 1, summary: 'x', result: 'accepted-by-author' }) + '\n');
+    assert.equal(answered('code', 'C-US-01-1', file, 'withdrawn').outcome, 'accepted');
+    const [raised] = escalations(), id = raised.id, named = entry => entry.findings.map(item => [item.runId, item.reviewer]);
+    assert.deepEqual([raised.kind, named(raised)], ['second-rejection', [['rw-earlier', 'security'], [s.open.runId, 'code']]]);
+    if (lifted) assert.equal(acknowledgeEscalation({ ...f.common, id, confirm: proposeAcknowledge({ ...f.common, id }).digest, atTerminal: true }).errors, undefined);
+    assert.equal(f.resolve().errors, undefined);
+    if (lifted) { assert.deepEqual(escalations(), [raised]); return; }
+    const standing = escalations().at(-1), { findings, at, ...rest } = standing, { findings: _, at: before, ...first } = raised;
+    assert.deepEqual(named(standing), [['rw-earlier', 'security'], [s.open.runId, 'code'], [s.open.runId, 'security']]);
+    assert.deepEqual(rest, first, 'the escalation is otherwise the one that was raised');
+    assert.equal(f.resolve().errors, undefined); assert.equal(escalations().length, 2);
+    assert.equal(count(f.ledger(), `ESCALATED ${id}:`), 2);
+  });
+});
+
 test('abort records no outcome for a batch after did not close, nor for a closed one whose review gave no accepted report', async t => {
   const f = live(t), opened = await f.before(batchOf(ticket('US-01', ['src/authz.js'])));
   assert.equal(opened.errors, undefined, JSON.stringify(opened.errors));

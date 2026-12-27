@@ -22,7 +22,8 @@ function measured({ session, agent, batch, verdict }) {
   const row = reviewRowOf({ batch, meter: JSON.parse(run.stdout), reviewer, transcript });
   if (!row) return { reason: `the record of agent ${agent} is not the one the verdict was judged from, or not one of the reviewer's wrapper ${batch.reviewWrappers?.[reviewer]}` };
   if (!beginsAsSealed(readFileSync(transcript.file), transcript)) return { reason: `the record of agent ${agent} was changed since the verdict was judged from it` };
-  if (row.finished === false || !row.entries) return { reason: `agent ${agent} has not finished: once it has, run finish again with --review ${reviewer}=${agent}` };
+  // After a refused report finish does not start before the next brief is made, and would then judge this agent as the answer to it.
+  if (row.finished === false || !row.entries) return { reason: `agent ${agent} has not finished${verdict.outcome === 'refused' ? ', so its tokens are not final' : `: once it has, run finish again with --review ${reviewer}=${agent}`}` };
   if (row.finished !== true) return { reason: `the runtime does not say that agent ${agent} finished: make sure of it` };
   return { tokens: row.harnessEq };
 }

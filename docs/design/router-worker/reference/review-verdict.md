@@ -373,7 +373,9 @@ is not yet shown by a live run.
   reviewers of its findings. An acknowledgement covers the findings the
   escalation named when it was typed: a hold by a reviewer the escalation of
   that ticket and batch does not name writes the escalation again under the
-  same id, naming that finding too, with its own `ESCALATED` line; the last
+  same id, naming that finding too, with its own `ESCALATED` line. A rejection
+  or a review not obtained that an open escalation does not name is added to
+  it in the same way; an escalation the owner lifted stays lifted. The last
   line of an id is the escalation as it stands, and only an acknowledgement
   of it lifts the block. Each line, and its ledger line, is written once,
   whatever restart finishes the finalization again. `before` refuses (`TICKET_ESCALATED`) a batch with the
