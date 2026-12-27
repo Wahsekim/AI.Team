@@ -92,10 +92,16 @@ const ledgerOf = (runId, reviewer, { event, at, tickets }) => {
   return `${at.slice(0, 10)} REVIEW ${runId} ${reviewer} FINAL (${event}): passed ${with_('passed')}; rejected ${with_('rejected')}; held for the owner ${with_('held-for-owner')}; findings accepted by the author ${ids('accepted-by-author')}, withdrawn ${ids('withdrawn')}, lowered ${ids('lowered')}, escalated ${ids('escalated')}.\n`;
 };
 
+// Why a ticket is not passed. The first answer's text says nothing of a HIGH finding raised after it.
+function reasonOf({ finding, findings }) {
+  const adverse = findings.filter(entry => ['escalated', 'accepted-by-author'].includes(entry.result));
+  return adverse.every(entry => entry.raisedIn === 'second-answer') ? adverse.map(entry => entry.summary).join('; ') : finding;
+}
+
 // Decision 5, from the history on: each write skips what is already there, so a finalization that died is finished by the next command.
 function complete({ instance, batch, after, kept, reviewer, keptAt }) {
   const record = kept.reviews[reviewer], { event, at, tickets, answerTranscript } = record.intent, first = firstOf(kept, reviewer), runId = kept.runId;
-  const outcomes = tickets.filter(item => item.verdict !== 'passed').map(item => ({ ticket: item.id, outcome: item.verdict, finding: item.finding }));
+  const outcomes = tickets.filter(item => item.verdict !== 'passed').map(item => ({ ticket: item.id, outcome: item.verdict, finding: reasonOf(item) }));
   // A shared file the ticket owns is its own path, though its follower carries the edit.
   const shared = ticket => batch.tickets.filter(other => other.id !== ticket.id).flatMap(other => other.sharedPaths ?? []).filter(path => ticket.paths.some(own => overlap(own, path)));
   const changed = batch.tickets.map(ticket => ({ id: ticket.id, paths: [...new Set([...(after.tickets.find(entry => entry.id === ticket.id)?.changedPaths ?? ticket.paths), ...shared(ticket)])], resume: ticket.resume }));

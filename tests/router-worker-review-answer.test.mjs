@@ -4,8 +4,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { appendFileSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { refusal, reportOf, failing, transcriptOf, findingOf } from './fixtures/router-worker/review.mjs';
+import { refusal, reportOf, failing, transcriptOf, findingOf, remark } from './fixtures/router-worker/review.mjs';
 import { bytesDigest } from '../src/loop/contracts.mjs';
+import { escalationTodos } from '../src/dashboard/escalated.mjs';
 import { sealedReview, contest, answerOf, continueWith, SECRET, BOUNDARIES } from './fixtures/router-worker/dialogue.mjs';
 
 const said = (id, answer) => ({ id, answer, reason: `the reviewer ${answer} it` });
@@ -83,6 +84,16 @@ test('a HIGH finding first raised in the second answer is admitted: it goes to t
   assert.deepEqual(s.findings().map(line => [line.id, line.result, line.raisedIn ?? null, line.rationale]), [['S-US-01-1', 'withdrawn', null, undefined], ['S-US-02-1', 'escalated', 'second-answer', { summary: 'the session token is logged' }]]);
   assert.match(s.todos()[0].why, /the session token is logged It was first raised in the reviewer's second answer/);
   assert.deepEqual(s.f.lines('reviews/escalations.jsonl').map(entry => [entry.ticket, entry.kind]), [['US-02', 'held-for-owner']], 'its ticket is held for the owner as a kept HIGH holds it');
+});
+
+test('the owner to-do of a ticket held only by a HIGH of the second answer gives that HIGH as the reason, not what the first answer said of the ticket', async t => {
+  const LOW = 'a name is unclear', amber = report => ({ ...report, items: report.items.map(item => item.ticket === 'US-02' ? { ...item, verdict: 'AMBER', finding: '', low: [remark(LOW)] } : item) });
+  const s = await sealedReview(t, { shape: amber }); assert.equal(s.first.outcome, 'accepted', JSON.stringify(s.first.refusals));
+  const objected = s.object({ contested: [contest('S-US-01-1')] }), fresh = { ...findingOf(reportOf(s.made), 'US-02', SECRET, 1), risk: 'the session token is logged' };
+  continueWith(s.transcript, objected.message, answerOf(objected, [said('S-US-01-1', 'withdrawn')], [fresh]));
+  assert.deepEqual(verdicts(s.answer()), [['US-01', 'passed'], ['US-02', 'held-for-owner']]);
+  const [todo] = escalationTodos(s.f.root).value;
+  assert.match(todo.message, /US-02 · security · held-for-owner: the session token is logged$/); assert.ok(!todo.message.includes(LOW), todo.message);
 });
 
 test('the PM accepts a HIGH finding first raised in the second answer with --accept: it rejects its ticket', async t => {

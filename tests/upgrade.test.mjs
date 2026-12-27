@@ -404,8 +404,8 @@ for (const [what, stage] of Object.entries(STAGED_LOCK)) test(`${what} the team 
 })
 const KIT_UNSTAGED = { 'after the upgrade is committed': '--commit', 'while the upgrade waits for its commit': null }
 for (const [when, first] of Object.entries(KIT_UNSTAGED)) test(`a removal of kit/ the team only staged ${when} stops --commit and stays staged`, t => {
-  const f = deployed(t), next = merged(f.upstream, 105, { 'docs/new-note.md': 'note\n' }), made = f.up(next, ...(first ? [first] : [])), before = commits(f)
+  const f = deployed(t), next = merged(f.upstream, 105, { 'docs/new-note.md': 'note\n' }), made = f.up(next, ...(first ? [first] : [])), before = commits(f); assert.equal(made.code, 0, made.out)
   git(f.root, 'rm', '-q', '--cached', 'kit')
-  const again = f.up(next, '--commit'); assert.equal(again.code, 2, again.out)
+  const again = f.up(next, '--commit'); stopped(again, 8, /: kit holds a change of the team/)
   assert.equal(commits(f), before); assert.ok(stagedOnly(f).includes('kit'), again.out); assert.match(git(f.root, 'status', '--porcelain', '--', 'kit'), /^D  kit$/m)
 })

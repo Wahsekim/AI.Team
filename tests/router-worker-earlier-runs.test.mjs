@@ -1,10 +1,12 @@
 // ADR 0010, note of 2026-12-27: the earlier runs of a ticket are those of its whole piece of work, whichever way the links lead.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import fs, { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { bytesDigest } from '../src/loop/contracts.mjs';
+import { bytesDigest, digest } from '../src/loop/contracts.mjs';
+import { checkRunsAgain } from '../src/router-worker/batch-admission.mjs';
 import { earlierRuns } from '../src/router-worker/earlier-runs.mjs';
 
 // `batches`: per archived batch, oldest first, its tickets as filed; `ran: false` was not run, `committed` was committed.
@@ -109,4 +111,15 @@ test('an unreadable saved patch does not stop the count of a ticket that needs n
   const runsOf = team(t, [[{ id: 'A' }], [{ id: 'B', resume: patch(0, 'A') }], [{ id: 'X' }]]), other = join(runsOf({ id: 'N' }).instance, 'left/rw-2/X.patch');
   chmodSync(other, 0o000); t.after(() => { try { chmodSync(other, 0o600); } catch { /* the team was removed first */ } });
   assert.deepEqual(runsOf({ id: 'N' }).seen, []); assert.deepEqual(runsOf({ id: 'C', continues: 'A' }).seen, ['0:A', '1:B']);
+});
+
+test('the settlement of a run is read once however many filed tickets count it, and each ticket is charged its own spend', t => {
+  const runsOf = team(t, [[{ id: 'A' }, { id: 'B' }], [{ id: 'A' }]]), filed = [{ id: 'C', continues: 'A' }, { id: 'D', continues: 'A' }, { id: 'E', continues: 'B' }], ran = filed.map(ticket => runsOf(ticket)), { instance } = ran[0];
+  const settled = (id, tickets) => { const body = { stage: 'batch-settled', runId: id, tickets }; writeFileSync(join(instance, 'batches', id, 'settlement.json'), JSON.stringify({ ...body, digest: digest(body) })); };
+  settled('rw-0', [{ ticket: 'A', spentTokens: 150 }, { ticket: 'B', spentTokens: 7 }]); settled('rw-1', [{ ticket: 'A', spentTokens: 151 }]);
+  const real = fs.readFileSync, reads = []; let refused;
+  fs.readFileSync = (path, ...rest) => { if (String(path).endsWith('settlement.json')) reads.push(String(path).split('/').at(-2)); return real(path, ...rest); }; syncBuiltinESMExports();
+  try { checkRunsAgain(instance, filed, ran, { authorizationPerTicket: 150 }); } catch (error) { refused = error; } finally { fs.readFileSync = real; syncBuiltinESMExports(); }
+  assert.match(refused?.message ?? '', /Ticket C spent 301 tokens .*Ticket D spent 301 tokens /); assert.doesNotMatch(refused.message, /Ticket E/);
+  assert.deepEqual(reads.sort(), ['rw-0', 'rw-1']);
 });
