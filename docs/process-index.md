@@ -145,7 +145,8 @@ Every append-only surface runs **slim-active + archive**:
   and the last ten entries.
 - Engine-emitted blocks are pasted verbatim, then rotate like everything else.
 - Router/Worker team: the kit reads only the active `pm-decisions.md` and
-  `memory/pm.md`, never their archives. Rotate `pm-decisions.md` only while no
+  `memory/pm.md`. Only the rotation command reads their archives, to finish a
+  rotation that was cut off. Rotate `pm-decisions.md` only while no
   batch is open, and keep in the active file, verbatim, the newest
   `MODE SWITCH` or `LIMITS CHANGED` line that ends in `limits sha256:...` and
   every `SETUP COMMANDS CONFIRMED` line that no later `RUNS SETUP COMMANDS`
@@ -154,7 +155,9 @@ Every append-only surface runs **slim-active + archive**:
   `ESCALATED` and `REVIEW ... FINAL` lines of a batch whose review is not
   finished, and the `OUTSIDE REVIEW` lines of the open outside review, or the
   kit writes them a second time; and the last `MODE SWITCH` line of a team that
-  is not live. The command keeps all of these. In `memory/pm.md` the `## Counters` block stays in the active
+  is not live. The command keeps all of these, and
+  the tail of the file: the last 30,000 bytes, cut at a line start, and never
+  fewer than the last 20 lines that are not blank. In `memory/pm.md` the `## Counters` block stays in the active
   file; only dated blocks move.
 
 Supersede with dated entries instead of rewriting history, everywhere.

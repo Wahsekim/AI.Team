@@ -1,36 +1,39 @@
 import { Refusal } from '../router-worker/batch-record.mjs';
-import { LOGS } from './caps.mjs';
+import { ARCHIVE, LOGS } from './caps.mjs';
 import { cutLifecycle } from './lifecycle.mjs';
 import { cutDecisions } from './decisions.mjs';
 import { cutMemory } from './memory.mjs';
 
 // One log as a rotation sees it. A cut, made by the module of the log, is
 // { from: the first line that may move, keeps: a Set of the later lines that stay, said: [why lines stay], held: what alone keeps the log whole, or null,
-//   archiveOf(moved): the archive's name from the moved lines alone, unit(moved): what moves in words, check(moved): refuses lines no archive may take,
+//   endsAt(at): whether what moves may end just before that line, archiveOf(moved): the archive's name from the moved lines alone, unit(moved): what moves in words, check(moved): refuses lines no archive may take,
 //   record(moved, archive): a line for the live file, notices(moved): [text] }.
-// The plan is { path, cap, before, moves: { unit, lines, bytes } | null, archive: { path, text, exists } | null, live, said, held, notices, refusal }.
-export const ARCHIVE = 'agents/archive';
+// The plan is { name, path, cap, before, moves: { unit, lines, bytes } | null, archive: { path, text, exists } | null, live, said, held, notices, refusal }.
 const CUTS = { lifecycle: cutLifecycle, decisions: cutDecisions, memory: cutMemory };
 const PREFIX = { lifecycle: 'lifecycle-', decisions: 'pm-decisions-archive-', memory: 'pm-archive-' };
 export const linesOf = text => text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
 const sizeOf = text => ({ bytes: Buffer.byteLength(text), lines: linesOf(text).length });
 
-// The lines of an archive found in order among those that may move: a rotation that stopped before it replaced the log. The log
-// may have grown since, so the plan of today can name another archive for lines this one already holds.
-function stillLive(lines, from, archive) {
-  const wanted = linesOf(archive), found = [];
-  for (let at = from; at < lines.length && found.length < wanted.length; at++) if (lines[at] === wanted[found.length]) found.push(at);
-  return wanted.length > 0 && found.length === wanted.length ? found : null;
+function standsIn(lines, from, wanted) {
+  let next = 0;
+  for (let at = from; at < lines.length && next < wanted.length; at++) if (lines[at] === wanted[next]) next++;
+  return wanted.length > 0 && next === wanted.length;
+}
+// The lines of a rotation that stopped before it replaced the log, or null when this command would not have written that archive:
+// it leaves no line that may move above the last one it takes. The log may have grown since, so the plan of today can name another archive.
+function cutOff(lines, cut, { name, text }) {
+  const wanted = linesOf(text), moved = [];
+  let at = cut.from;
+  for (; at < lines.length && moved.length < wanted.length; at++) { if (cut.keeps.has(at)) continue; if (lines[at] !== wanted[moved.length]) return null; moved.push(at); }
+  return moved.length === wanted.length && (at === lines.length || cut.endsAt(at)) && cut.archiveOf(wanted) === name ? moved : null;
 }
 
 function movesOf(name, lines, cut, archives) {
-  for (const archive of archives.filter(file => file.name.startsWith(PREFIX[name]))) {
-    const found = stillLive(lines, cut.from, archive.text);
-    if (!found) continue;
-    if (found.some(at => cut.keeps.has(at))) throw new Refusal(`a rotation was cut off after it wrote ${ARCHIVE}/${archive.name}, and that archive holds lines that must now stay in the log. The log still has every line of it: remove that archive, then run this command again`);
-    return { moved: found, archive };
-  }
-  return { moved: lines.flatMap((_, at) => at >= cut.from && !cut.keeps.has(at) ? [at] : []), archive: null };
+  const [archive, second] = archives.filter(file => file.name.startsWith(PREFIX[name]) && standsIn(lines, cut.from, linesOf(file.text)));
+  if (!archive) return { moved: lines.flatMap((_, at) => at >= cut.from && !cut.keeps.has(at) ? [at] : []), archive: null };
+  const moved = second ? null : cutOff(lines, cut, archive);
+  if (!moved) throw new Refusal(`${ARCHIVE}/${(second ?? archive).name} exists with other content than this command would have written, or holds lines that must now stay. The log still has every line of it: remove that archive, then run this command again`);
+  return { moved, archive };
 }
 
 function rotated(name, text, state) {
@@ -48,7 +51,7 @@ function rotated(name, text, state) {
 
 // Pure. `text`: the log as it stands. `state`: what the records of the team say of it (state.mjs).
 export function planLog(name, text, state) {
-  const { path, cap } = LOGS[name], before = sizeOf(text), plan = { path, cap, before, moves: null, archive: null, live: text, said: [], held: null, notices: [], refusal: null };
+  const { path, cap } = LOGS[name], before = sizeOf(text), plan = { name, path, cap, before, moves: null, archive: null, live: text, said: [], held: null, notices: [], refusal: null };
   if (before.bytes <= cap) return plan;
   try { return { ...plan, ...rotated(name, text, state) }; }
   catch (error) { if (!(error instanceof Refusal)) throw error; return { ...plan, refusal: `${path}: ${error.message}` }; }

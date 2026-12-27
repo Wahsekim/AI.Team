@@ -7,7 +7,8 @@
 //
 // What it does, per target, independently (so a crash between targets is
 // repaired by simply re-running):
-//   agents/lifecycle.md   append the BATCH block IF its runId is not present;
+//   agents/lifecycle.md   append the BATCH block IF its runId is not present,
+//                         there or in a rotated agents/archive/lifecycle-*.md;
 //                         then set 'Next NNN to assign' to nextLifecycleNumberAfter
 //   messages/<date>.md    append the messages block IF its runId is not present
 //
@@ -28,6 +29,7 @@ import { engineReturn } from '../src/loop/task-output.mjs'
 import { attestationLine, attestationsIn, attestationConflict } from '../src/loop/monitoring-attestation.mjs'
 import { underLedger } from '../src/router-worker/ledger-lock.mjs'
 import { Refusal } from '../src/router-worker/batch-record.mjs'
+import { lifecycleTexts } from '../src/router-worker/dispatch-reading.mjs'
 
 const die = msg => { console.error(`FAIL - ${msg}`); process.exit(1) }
 
@@ -207,22 +209,27 @@ function applyToLedgers(die) {
   // a mismatch in either target must abort with the counter untouched.
   if (!existsSync(lifecyclePath)) die(`missing ${lifecyclePath} — not a deployed AI.Team root? (pass TEAM_ROOT)`)
   let lifecycle = readFileSync(lifecyclePath, 'utf8')
-  const lcBlocks = findLifecycleBlocks(lifecycle, runId)
+  // Live first: a rotation cut off after its archive was written leaves the block in both places.
+  const liveBlocks = findLifecycleBlocks(lifecycle, runId)
+  const logs = liveBlocks.length ? { texts: [lifecycle] } : lifecycleTexts(ROOT)
+  if (logs.problem) die(`${logs.problem} — it may already carry the BATCH block for runId ${runId}. Nothing was written.`)
+  const lcBlocks = liveBlocks.length ? liveBlocks : logs.texts.flatMap(text => findLifecycleBlocks(text, runId))
+  const lcPlace = liveBlocks.length || !lcBlocks.length ? 'agents/lifecycle.md' : 'agents/archive/lifecycle-*.md'
   // Uniqueness (R7-06): two BATCH blocks for one runId is a corrupt ledger —
   // never compare against just the first copy and call it applied.
   if (lcBlocks.length > 1) {
-    die(`agents/lifecycle.md carries ${lcBlocks.length} BATCH blocks for runId ${runId} — uniqueness violation; the ledger needs manual repair. Nothing was written.`)
+    die(`${lcPlace} carries ${lcBlocks.length} BATCH blocks for runId ${runId} — uniqueness violation; the ledger needs manual repair. Nothing was written.`)
   }
   const existingLc = lcBlocks[0] ?? null
   if (existingLc) {
     if (existingLc.headerDate !== date) {
-      die(`agents/lifecycle.md already carries a BATCH block for runId ${runId} dated ${existingLc.headerDate}, but this result is dated ${date} — same runId reused for a different date (runId collision). Nothing was written.`)
+      die(`${lcPlace} already carries a BATCH block for runId ${runId} dated ${existingLc.headerDate}, but this result is dated ${date} — same runId reused for a different date (runId collision). Nothing was written.`)
     }
     if (existingLc.block.length < todo.lifecycleEntries.length) {
-      die(`agents/lifecycle.md BATCH block for runId ${runId} is TRUNCATED — ${existingLc.block.length - 1} entries on disk vs ${todo.lifecycleEntries.length - 1} in the payload (an earlier write was cut short); repair the ledger manually, then re-run. Nothing was written.`)
+      die(`${lcPlace} BATCH block for runId ${runId} is TRUNCATED — ${existingLc.block.length - 1} entries on disk vs ${todo.lifecycleEntries.length - 1} in the payload (an earlier write was cut short); repair the ledger manually, then re-run. Nothing was written.`)
     }
     if (!sameLines(existingLc.block, todo.lifecycleEntries)) {
-      die(`agents/lifecycle.md BATCH block for runId ${runId} DIVERGES from this result's block — refusing to treat it as applied; reconcile the ledger manually. Nothing was written.`)
+      die(`${lcPlace} BATCH block for runId ${runId} DIVERGES from this result's block — refusing to treat it as applied; reconcile the ledger manually. Nothing was written.`)
     }
   }
   const msgBlocks = existsSync(messagesPath)
@@ -291,7 +298,7 @@ function applyToLedgers(die) {
   }
   // ---- monitoring attestation line (idempotent by exact line; diverging = fail closed)
   if (monitoringLine !== null) {
-    const existing = attestationsIn(lifecycle, runId), conflict = attestationConflict(existing, monitoringLine, runId)
+    const existing = logs.texts.flatMap(text => attestationsIn(text, runId)), conflict = attestationConflict(existing, monitoringLine, runId)
     if (conflict) die(conflict)
     if (existing.length === 1) actions.push(`SKIP - monitoring: attestation for runId ${runId} already recorded (identical)`)
     else {

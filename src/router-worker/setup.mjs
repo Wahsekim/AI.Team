@@ -56,11 +56,12 @@ export function confirmSetup({ confirm, atTerminal, ...options }) {
 export function unusedSetup(instance, commands) {
   const { commandsDigest: wanted, digest: proposed } = proposalOf(commands);
   let text; try { text = readFileSync(join(instance, LEDGER), 'utf8'); } catch { return null; }
-  return text.split(/\r?\n/).reduce((open, line) => {
-    const confirmed = CONFIRMED.exec(line);
-    if (confirmed) return confirmed[2] === wanted && confirmed[1] === proposed ? confirmed[1] : open;
-    return USED.exec(line)?.[1] === open ? null : open;
-  }, null);
+  return unusedIn(text, { wanted, proposed });
 }
+export const unusedIn = (text, { wanted, proposed }) => text.split(/\r?\n/).reduce((open, line) => {
+  const confirmed = CONFIRMED.exec(line);
+  if (confirmed) return confirmed[2] === wanted && confirmed[1] === proposed ? confirmed[1] : open;
+  return USED.exec(line)?.[1] === open ? null : open;
+}, null);
 // The ledger line by which a batch uses a confirmation up; `unusedSetup` reads it.
 export const usedLine = (at, runId, tickets, proposalDigest) => `${at.slice(0, 10)} BATCH ${runId} RUNS SETUP COMMANDS for ${tickets.map(ticket => `${ticket.id} (${ticket.setupCommands.join(' | ')})`).join(', ')}; confirmed by the owner for this batch only, proposal ${proposalDigest}.\n`;

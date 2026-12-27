@@ -15,6 +15,8 @@ import { recordedAttestations } from '../src/router-worker/monitoring.mjs';
 import { markNotMetered } from '../src/router-worker/batch-settle.mjs';
 import { outsideBrief } from '../src/router-worker/review-periodic.mjs';
 import { git } from './fixtures/router-worker/standing-team.mjs';
+import { planRotation, writeRotation } from '../src/rotate/apply.mjs';
+import { datedName } from '../src/rotate/names.mjs';
 import { ticket, live as liveTeam, runBatch, edits, codeReviewed } from './fixtures/router-worker/review.mjs';
 
 const KIT = fileURLToPath(new URL('..', import.meta.url)).replace(/\/$/, ''), LC = 'agents/lifecycle.md', PD = 'pm-decisions.md', PM = 'memory/pm.md', ARCHIVE = 'agents/archive';
@@ -24,6 +26,10 @@ const entry = (n, { status = 'completed', role = 'exec', pad = PAD } = {}) => [`
 const entries = (from, to, options = {}) => Array.from({ length: to - from + 1 }, (_, i) => entry(from + i, options[from + i])).join('');
 const attested = run => `- Monitoring attestation ${run}: observer=pm; interval=2026-11-01T10:00:00Z/2026-11-01T11:00:00Z; coverage=attended; q3Events=0; q4Events=0\n\n`;
 const batch = (run, from, to) => `### BATCH 2026-11-20 ${run} — 2 iterations\n${Array.from({ length: to - from + 1 }, (_, i) => `## [${NNN(from + i)}] iter ${i + 1} — passed`).join('\n')}\n`;
+// The records by which the kit takes each run as reconciled.
+const messageOf = run => `## 2026-11-20 — run-n-rounds batch ${run} (N=1, dispatched 1, halt: count-complete)\n\n- iter1 done`, resultOf = run => ({ runId: run, mainSessionTodo: { messagesLogBlock: messageOf(run) } });
+const closedOf = run => { const body = { schemaVersion: 1, stage: 'batch-closed', runId: run, returnDigest: digest(resultOf(run)) }; return { ...body, digest: digest(body) }; };
+const reconciled = (...runs) => ({ 'messages/2026-11-20.md': `${runs.map(messageOf).join('\n\n')}\n`, ...Object.fromEntries(runs.flatMap(run => [[`batches/${run}/after.json`, JSON.stringify(closedOf(run))], [`batches/${run}/return.json`, JSON.stringify(resultOf(run))]])) });
 const lifecycle = (next, body) => `# Agent Lifecycle Log\n\n## Counter\n\nNext NNN to assign: **${NNN(next)}**\n\nMethod required from: [001]\n\nReview entries required from: 2026-11-01\n\n---\n\n${body}`;
 const HEADER = '# PM Decisions\n\nTerse ledger.\n\n---\n\n';
 const decision = n => `${day(n)} decision ${n} ${'y'.repeat(300)}\n`, decisions = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => decision(from + i)).join('');
@@ -81,19 +87,22 @@ test('lifecycle: an open entry holds back everything after it, is named, and sti
 });
 
 test('lifecycle: a BATCH block is never cut, and the last one stays with all that follows it', t => {
-  const inside = team(t, { [LC]: lifecycle(216, `${entries(1, 200)}${batch('rw-1', 201, 212)}${attested('rw-1')}${entries(213, 215)}`) });
+  const inside = team(t, { [LC]: lifecycle(216, `${entries(1, 200)}${batch('rw-1', 201, 212)}${attested('rw-1')}${entries(213, 215)}`), ...reconciled('rw-1') });
   inside.written(); assert.ok(inside.read(LC).includes(batch('rw-1', 201, 212))); assert.deepEqual(numbers(inside.read(LC)), range(201, 215), 'the tenth entry from the end is inside the block');
-  const last = team(t, { [LC]: lifecycle(241, `${entries(1, 200)}${batch('rw-1', 201, 203)}${attested('rw-1')}${entries(204, 220)}${batch('rw-2', 221, 222)}${attested('rw-2')}${entries(223, 240)}`) });
+  const last = team(t, { [LC]: lifecycle(241, `${entries(1, 200)}${batch('rw-1', 201, 203)}${attested('rw-1')}${entries(204, 220)}${batch('rw-2', 221, 222)}${attested('rw-2')}${entries(223, 240)}`), ...reconciled('rw-1', 'rw-2') });
   last.written(); assert.deepEqual(numbers(last.read(LC)), range(221, 240)); assert.equal(recordedAttestations(last.root, 'rw-1').length, 1, 'an attestation in the archive is still read once');
   assert.deepEqual(lifecycleChecks(last.root).filter(line => !line.startsWith('PASS')), []);
 });
 
-test('lifecycle: the block of a run with no attestation, or not reconciled, stays with all that follows it', t => {
-  const body = (first, second) => `${entries(1, 200)}${batch('rw-1', 201, 203)}${first}${entries(204, 220)}${batch('rw-2', 221, 222)}${second}${entries(223, 240)}`;
-  const f = team(t, { [LC]: lifecycle(241, body('', attested('rw-2'))) });
-  assert.match(f.written(), /run rw-1 has no attestation or is not reconciled, and holds back 20 entries/); assert.deepEqual(numbers(f.read(LC)), range(201, 240));
-  const kept = team(t, { [LC]: lifecycle(241, body(attested('rw-1'), attested('rw-2'))), 'batches/rw-1/batch.json': '{}', 'batches/rw-1/return.json': '{}' });
-  assert.match(kept.written(), /run rw-1 .*holds back 20 entries/, 'its message block is not on record');
+test('lifecycle: the block of a run that is not shown to be finished stays with all that follows it, and the plan says why', t => {
+  const body = first => lifecycle(241, `${entries(1, 200)}${batch('rw-1', 201, 203)}${first}${entries(204, 220)}${batch('rw-2', 221, 222)}${attested('rw-2')}${entries(223, 240)}`), both = reconciled('rw-1', 'rw-2'), without = (...paths) => Object.fromEntries(Object.entries(both).filter(([path]) => !paths.includes(path)));
+  const cases = [['no attestation', '', both, /has no attestation/], ['no return record and no message block', attested('rw-1'), reconciled('rw-2'), /has no return record \(batches\/rw-1\/return\.json\)/],
+    ['no return record', attested('rw-1'), without('batches/rw-1/return.json'), /has no return record/], ['a return record nothing seals', attested('rw-1'), without('batches/rw-1/after.json'), /has a return record that its close does not confirm/],
+    ['no day file', attested('rw-1'), without('messages/2026-11-20.md'), /has a day file under messages\/ that cannot be read/], ['no message block', attested('rw-1'), { ...both, 'messages/2026-11-20.md': `${messageOf('rw-2')}\n` }, /is not reconciled/]];
+  for (const [name, first, records, why] of cases) {
+    const f = team(t, { [LC]: body(first), ...records }), out = f.written();
+    assert.match(out, new RegExp(`run rw-1 ${why.source}.* holds back 20 entries`), name); assert.deepEqual(numbers(f.read(LC)), range(201, 240), name);
+  }
 });
 
 const sha = letter => `sha256:${letter.repeat(64)}`, AT = 'by its code, typed at an interactive terminal';
@@ -215,6 +224,60 @@ test('a rotation cut off after its archive was written is finished by the next r
   const after = cut.all(); cut.written(); assert.deepEqual(cut.all(), after);
   const grown = team(t, { ...files, ...planted, [LC]: lifecycle(206, entries(1, 205)), [PD]: files[PD] + decisions(401, 420) }); grown.written();
   assert.deepEqual(grown.archives(), clean.archives(), 'no second archive holds the same entries'); assert.deepEqual(numbers(grown.read(LC)), range(191, 205)); assert.ok(grown.read(PD).endsWith(decisions(401, 420)));
+});
+
+const planted = (name, text) => ({ [`${ARCHIVE}/${name}`]: text }), datedArchive = text => datedName('pm-decisions-archive-', text.match(/[^\n]*\n/g), /^(\d{4}-\d{2}-\d{2}) /);
+const setupLines = () => { const { digest: code, commandsDigest } = proposeSetupOf(['make used']); return { confirmed: `2026-11-01 SETUP COMMANDS CONFIRMED: 1 command(s) for the next batch that runs them (make used); proposal ${code} was confirmed ${AT}; commands ${commandsDigest}.\n`, use: usedLine('2026-11-02T00:00:00Z', 'rw-1', [{ id: 'T-1', setupCommands: ['make used'] }], code) }; };
+const proposeSetupOf = commands => { const body = { schemaVersion: 1, stage: 'setup-proposed', commands, covers: 'the next batch that runs these commands, and no other', commandsDigest: digest(commands) }; return { ...body, digest: digest(body) }; };
+
+test('pm-decisions: an archive no rotation of this log would have written is refused, and a spent setup confirmation stays spent', t => {
+  const { confirmed, use } = setupLines(), text = `${HEADER}${confirmed}${use}${decisions(1, 400)}`;
+  const f = team(t, { [PD]: text, ...planted(datedArchive(use), use) }); assert.equal(unusedSetup(f.root, ['make used']), null);
+  f.refused(/exists with other content.*remove that archive/, '--write'); assert.equal(unusedSetup(f.root, ['make used']), null);
+  const skipped = `${decision(1)}${decision(3)}`; team(t, { [PD]: `${HEADER}${decisions(1, 400)}`, ...planted(datedArchive(skipped), skipped) }).refused(/exists with other content/, '--write');
+  const renamed = decisions(1, 3); team(t, { [PD]: `${HEADER}${decisions(1, 400)}`, ...planted('pm-decisions-archive-by-hand.md', renamed) }).refused(/exists with other content/, '--write');
+});
+
+test('lifecycle: an archive that holds other entries than its name says, or half an entry, is refused', t => {
+  const log = { [LC]: lifecycle(121, entries(1, 120, Object.fromEntries(range(1, 120).map(n => [n, { pad: 'x'.repeat(1000) }])))) }, big = n => entry(n, { pad: 'x'.repeat(1000) });
+  for (const [name, text] of [['lifecycle-n000001_000110.md', big(2)], ['lifecycle-n000002_000002.md', big(2)], ['lifecycle-n000001_000110.md', big(1)], ['lifecycle-n000001_000001.md', big(1).split('\n').slice(0, 3).join('\n') + '\n']]) team(t, { ...log, ...planted(name, text) }).refused(/exists with other content/, '--write');
+  team(t, { ...log, ...planted('lifecycle-011_020.md', entries(11, 20)) }).refused(/entry \[011\] stands in .*lifecycle-011_020\.md and in the log/, '--write');
+});
+
+test('the writer refuses a plan that would lose or revive an authority, whatever cut made it', t => {
+  const { confirmed, use } = setupLines(), limits = limitsLine('2026-11-01', sha('4')), escalated = '2026-11-01 ESCALATED E-open: ticket T was rejected in batch rw-1\n', open = entry(195, { status: 'running' });
+  const esc = { id: 'E-open', ticket: 'T', kind: 'second-rejection', runIds: ['rw-1'], findings: [], at: '2026-11-01T00:00:00Z' };
+  const f = team(t, { [LC]: lifecycle(201, `${entries(1, 194)}${open}${entries(196, 200)}`), [PD]: `${HEADER}${limits}${confirmed}${use}${escalated}${decisions(1, 400)}`, [PM]: memory('last_coaching_lifecycle_entry: none\n', 20), 'reviews/escalations.jsonl': `${JSON.stringify(esc)}\n` });
+  const plans = planRotation(f.root, '2026-12-01'), before = f.all();
+  const cuts = [[LC, live => live.replace(open, ''), /the numbers skip at \[196\]/], [LC, live => live.slice(0, live.indexOf(open)), /counter/], [LC, live => live.replace('**201**', '**202**'), /counter/], [LC, live => live.replace('- Status: running', '- Status: completed'), /entry \[195\] is open/],
+    [LC, live => live.replace('## [191]', '## [190]\n\n## [191]'), /entry \[190\] stands in/], [PD, live => live.replace(limits, ''), /limits/], [PD, live => live.replace(HEADER, HEADER + confirmed), /setup confirmation/], [PD, live => live.replace(escalated, ''), /ESCALATED/],
+    [PM, live => live.replace('last_coaching_lifecycle_entry: none\n', ''), /counters/]];
+  for (const [path, cut, why] of cuts) {
+    const bad = plans.map(plan => plan.path === path ? { ...plan, live: cut(plan.live) } : plan); assert.notDeepEqual(bad, plans, String(why));
+    assert.throws(() => writeRotation(f.root, bad), error => error.message.startsWith(`${path}: `) && why.test(error.message), String(why)); assert.deepEqual(f.all(), before, 'nothing is written');
+  }
+  writeRotation(f.root, plans); assert.notDeepEqual(f.all(), before);
+});
+
+test('lifecycle: a counter that is not the last entry + 1, or numbers that skip, stop the rotation', t => {
+  team(t, { [LC]: lifecycle(2, entries(1, 120, Object.fromEntries(range(1, 120).map(n => [n, { pad: 'x'.repeat(1000) }])))) }).refused(/counter gives \[002\].*last entry is \[120\].*repair the counter/, '--write');
+  const across = entries(1, 190) + entries(192, 201); team(t, { [LC]: lifecycle(202, across) }).refused(/the numbers skip at \[192\], after \[190\]/, '--write');
+  team(t, { [LC]: lifecycle(202, entries(1, 195) + entries(197, 201)) }).refused(/the numbers skip at \[197\]/, '--write');
+});
+
+test('pm-decisions: only the newest record of a rotation stays, and the older one moves with the next', t => {
+  const f = team(t, { [PD]: `${HEADER}${decisions(1, 400)}` }); f.written();
+  const [first] = f.archives(), kept = f.read(`${ARCHIVE}/${first}`), left = f.read(PD); assert.equal(left.match(/^Rotated /gm).length, 1);
+  f.put(PD, left + decisions(401, 800)); const grown = f.read(PD); f.written();
+  const live = f.read(PD), second = f.archives().find(name => name !== first), moved = f.read(`${ARCHIVE}/${second}`), record = live.slice(HEADER.length).split('\n')[0];
+  assert.deepEqual(live.match(/^Rotated .*$/gm), [record]); assert.ok(record.includes(second)); assert.equal(f.read(`${ARCHIVE}/${first}`), kept);
+  assert.equal(HEADER + moved + live.slice(`${HEADER}${record}\n`.length), grown); assert.ok(moved.startsWith('Rotated '));
+  const cut = team(t, { [PD]: grown, ...planted(first, kept), ...planted(second, moved) }); cut.written(); assert.equal(cut.read(PD), live); assert.deepEqual(cut.archives(), f.archives());
+});
+
+test('pm-decisions: a log that stays over its cap is not rotated again for its record line alone', t => {
+  const f = team(t, { [PD]: `${HEADER}${Array.from({ length: 30 }, (_, i) => `${day(i)} ${'v'.repeat(6000)}\n`).join('')}` }); f.written(); const after = f.all();
+  assert.match(f.written(), /nothing can move/); assert.deepEqual(f.all(), after);
 });
 
 test('in a two-root team the logs of the instance rotate and nothing is written under kit/', t => {

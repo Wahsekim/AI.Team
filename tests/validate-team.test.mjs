@@ -581,8 +581,10 @@ test('an archive of pm-decisions.md is not drift, in the root where earlier kits
     const { code, out } = await run(path)
     assert.equal(code, 0, out); for (const check of ['caps', 'bands', 'models']) assert.match(out, new RegExp(`PASS - drift-${check}`))
   }
-  const { code, out } = await run('docs/pm-decisions-archive-2026-10.md')
-  assert.equal(code, 1, out); assert.match(out, /FAIL - drift-caps/)
+  for (const path of ['docs/pm-decisions-archive-2026-10.md', 'pm-decisions-archive-old.md/notes.md']) {
+    const { code, out } = await run(path)
+    assert.equal(code, 1, out); for (const check of ['caps', 'bands', 'models']) assert.match(out, new RegExp(`FAIL - drift-${check}`), path)
+  }
 })
 
 test('a root given with a trailing slash is judged as the same root without it', async () => {

@@ -4,6 +4,7 @@ import { namesCounter } from '../router-worker/lifecycle-counter.mjs';
 import { BATCH_RUN } from '../router-worker/outside-batches.mjs';
 import { MARKER } from '../router-worker/review-entries.mjs';
 import { LIFECYCLE_ENTRIES } from '../pm-start/digest.mjs';
+import { sequenceProblem } from './authority.mjs';
 
 const METHOD_FROM = 'Method required from', METHOD_MARKER = new RegExp(`^${METHOD_FROM}: [*"'\`]{0,2}\\[?(\\d+)`);
 const isBatch = line => line.startsWith('### BATCH'), isEntry = line => line.startsWith('## [');
@@ -33,12 +34,12 @@ function lastEntries(items, count) {
   return at;
 }
 
-// `state`: { archives, finished(run): whether the run is attested and reconciled, entries: the entry numbers in the log and its archives, counters: [{ name, n }] of memory/pm.md }.
+// `state`: { archives, unfinishedRun(run): why the run is not shown to be attested and reconciled, or null, entries: the entry numbers in the log and its archives, counters: [{ name, n }] of memory/pm.md }.
 export function cutLifecycle(lines, state) {
   const items = itemsOf(lines), lastBatch = items.findLastIndex(item => item.run !== null), tenth = lastEntries(items, LIFECYCLE_ENTRIES);
   const usual = lastBatch < 0 ? tenth : Math.min(tenth, lastBatch);
-  const open = items.findIndex(item => item.open), unfinished = items.findIndex(item => item.run !== null && !state.finished(item.run));
-  const holds = [[open, item => `entry [${NNN(item.numbers.at(-1))}] is open and`], [unfinished, item => `run ${item.run} has no attestation or is not reconciled, and`]].filter(([at]) => at >= 0 && at < usual).sort((a, b) => a[0] - b[0]);
+  const open = items.findIndex(item => item.open), unfinished = items.findIndex(item => item.run !== null && state.unfinishedRun(item.run) !== null);
+  const holds = [[open, item => `entry [${NNN(item.numbers.at(-1))}] is open and`], [unfinished, item => `run ${item.run} ${state.unfinishedRun(item.run)} and`]].filter(([at]) => at >= 0 && at < usual).sort((a, b) => a[0] - b[0]);
   const cut = holds[0]?.[0] ?? usual;
   const held = holds.length ? `${holds[0][1](items[cut])} holds back ${entriesIn(items.slice(cut, usual))} entries` : null;
   const from = items[0].start, first = items[cut].start, kept = items.slice(cut), numbersIn = moved => moved.filter(line => HEADER.test(line)).map(numberIn);
@@ -46,14 +47,15 @@ export function cutLifecycle(lines, state) {
     said: [`${entriesIn(kept)} entries, from ${kept[0].run === null ? `[${NNN(kept[0].numbers[0])}]` : `the BATCH block of ${kept[0].run}`} on`],
     unit: moved => `${numbersIn(moved).length} entries`,
     archiveOf: moved => archiveName(numbersIn(moved)),
-    check: moved => check(moved, numbersIn(moved), state.archives),
+    endsAt: at => items.some(item => item.start === at),
+    check: moved => check(lines.join(''), moved, numbersIn(moved), state.archives),
     notices: moved => named(lines.slice(0, from), numbersIn(moved), numbersIn(lines.slice(first)), state) };
 }
 
-function check(moved, numbers, archives) {
+function check(text, moved, numbers, archives) {
   const refuse = why => { throw new Refusal(why); };
-  const at = numbers.findIndex((n, i) => i > 0 && n <= numbers[i - 1]);
-  if (at > 0) refuse(`entry [${NNN(numbers[at])}] stands after [${NNN(numbers[at - 1])}]: repair the numbering (validate-team.sh, lifecycle-continuity), then run this command again`);
+  const sequence = sequenceProblem(text);
+  if (sequence) refuse(sequence);
   const standing = moved.find(line => namesCounter(line) || MARKER.test(line) || METHOD_MARKER.test(line));
   if (standing) refuse(`"${standing.trim().slice(0, 80)}" stands below the first entry and would move: put it above the first entry, then run this command again`);
   const heading = moved.find(line => /^##? /.test(line) && !HEADER.test(line));

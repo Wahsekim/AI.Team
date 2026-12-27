@@ -97,6 +97,39 @@ test('second run: fully idempotent, nothing duplicated', async () => {
   })
 })
 
+const LATER = '# Lifecycle\n\nNext NNN to assign: 012\n\n## [011] later — done\n'
+const ARCHIVED = `${RESULT.mainSessionTodo.lifecycleEntries.join('\n')}\n`
+// The run reconciled, then its block moved from the log to an archive.
+async function afterRotation(root, resultPath, archived = { 'lifecycle-n000001_000010.md': ARCHIVED }) {
+  await runTool(resultPath, root)
+  await mkdir(join(root, 'agents', 'archive'), { recursive: true })
+  for (const [name, text] of Object.entries(archived)) await writeFile(join(root, 'agents', 'archive', name), text)
+  await writeFile(join(root, 'agents', 'lifecycle.md'), LATER)
+}
+const logsOf = async root => Promise.all([join('agents', 'lifecycle.md'), join('messages', '2026-07-16.md')].map(path => readFile(join(root, path), 'utf8')))
+
+test('identical replay after a rotation succeeds and writes nothing', async () => {
+  await withDeployment(async (root, resultPath) => {
+    await afterRotation(root, resultPath)
+    const before = await logsOf(root), { code, out } = await runTool(resultPath, root)
+    assert.equal(code, 0, out)
+    assert.match(out, /ALREADY-RECONCILED/)
+    assert.deepEqual(await logsOf(root), before)
+  })
+})
+
+test('an archived block is held to the conditions of a live one: truncated, diverging or duplicate fails closed', async () => {
+  const cases = [[{ 'lifecycle-1.md': ARCHIVED.split('\n').slice(0, 2).join('\n') + '\n' }, /TRUNCATED/], [{ 'lifecycle-1.md': ARCHIVED.replace('T-1', 'T-9') }, /DIVERGES/], [{ 'lifecycle-1.md': ARCHIVED, 'lifecycle-2.md': ARCHIVED }, /2 BATCH blocks/]]
+  for (const [archived, why] of cases) await withDeployment(async (root, resultPath) => {
+    await afterRotation(root, resultPath, archived)
+    const before = await logsOf(root), { code, out } = await runTool(resultPath, root)
+    assert.equal(code, 1, out)
+    assert.match(out, why)
+    assert.match(out, /agents\/archive/)
+    assert.deepEqual(await logsOf(root), before)
+  })
+})
+
 test('N-09: partial earlier write (lifecycle only) is detected and repaired, not masked', async () => {
   await withDeployment(async (root, resultPath) => {
     // Simulate: a previous manual paste reached lifecycle, then crashed before messages.
@@ -464,6 +497,18 @@ test('monitoring: attestation is appended as one line, idempotent on replay, and
     assert.match(again.out, /SKIP - monitoring: .* already recorded/)
     assert.match(again.out, /ALREADY-RECONCILED/)
     assert.equal((await readFile(join(root, 'agents', 'lifecycle.md'), 'utf8')), lifecycle, 'replay must not change the ledger')
+  })
+})
+
+test('monitoring: an attestation that moved to an archive with its block is not written again', async () => {
+  await withDeployment(async (root, resultPath) => {
+    await runWithMonitoring(resultPath, root, ATTESTATION)
+    const line = (await readFile(join(root, 'agents', 'lifecycle.md'), 'utf8')).split('\n').find(l => l.startsWith('- Monitoring attestation '))
+    await afterRotation(root, resultPath, { 'lifecycle-n000001_000010.md': `${ARCHIVED}${line}\n` })
+    const before = await logsOf(root), { code, out } = await runWithMonitoring(resultPath, root, ATTESTATION)
+    assert.equal(code, 0, out)
+    assert.match(out, /ALREADY-RECONCILED/)
+    assert.deepEqual(await logsOf(root), before)
   })
 })
 

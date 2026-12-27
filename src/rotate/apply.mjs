@@ -1,8 +1,9 @@
 import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Refusal } from '../router-worker/batch-record.mjs';
-import { LOGS } from './caps.mjs';
-import { ARCHIVE, planLog } from './plan.mjs';
+import { proveAuthority } from './authority.mjs';
+import { ARCHIVE, LOGS } from './caps.mjs';
+import { planLog } from './plan.mjs';
 import { batchOpen, readExact, stateOf } from './state.mjs';
 
 // The plans of the three logs, in the order of LOGS. Throws a Refusal, before anything is written, when one of them cannot be planned.
@@ -17,6 +18,7 @@ export function planRotation(instance, today) {
   const state = over ? stateOf(instance, today) : null, plans = texts.map(({ name, text }) => ({ ...planLog(name, text, state), text }));
   const refused = plans.find(plan => plan.refusal);
   if (refused) throw new Refusal(refused.refusal);
+  proveAuthority(plans, state);
   return plans;
 }
 
@@ -26,6 +28,7 @@ function replace(path, text) {
 }
 // The archive first: a stop between the two leaves every line in the log, and the next run finds the archive and goes on.
 export function writeRotation(instance, plans) {
+  if (plans.some(plan => plan.moves)) proveAuthority(plans, stateOf(instance));
   for (const { path, archive, live, text } of plans.filter(plan => plan.moves)) {
     mkdirSync(join(instance, ARCHIVE), { recursive: true });
     if (!archive.exists) replace(join(instance, archive.path), archive.text);

@@ -1,6 +1,7 @@
 import { statSync } from 'node:fs';
 import { join } from 'node:path';
 
+export const ARCHIVE = 'agents/archive';
 // The logs a rotation covers and the bytes over which each is due. scripts/validate-team.sh (log-caps) reads the same table.
 export const LOGS = Object.freeze({
   lifecycle: Object.freeze({ path: 'agents/lifecycle.md', cap: 100000 }),

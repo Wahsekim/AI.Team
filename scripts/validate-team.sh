@@ -484,7 +484,7 @@ else
   if [ -z "$CAPS" ]; then
     warn "drift-caps" "could not extract cap values from charter.md budget table"
   else
-    CAP_EXCL='^(kit/|holiday/|reviews/|charter\.md|charter\.template\.md|docs/lazy-placeholders\.md|agents/lifecycle\.md|pm-decisions\.md|pm-decisions-archive-[^/]*\.md|memory/|messages/|agents/archive/|decisions/)'
+    CAP_EXCL='^(kit/|holiday/|reviews/|charter\.md|charter\.template\.md|docs/lazy-placeholders\.md|agents/lifecycle\.md|pm-decisions\.md|pm-decisions-archive-[^/]*\.md$|memory/|messages/|agents/archive/|decisions/)'
     CAP_HITS=""
     for n in $CAPS; do
       HITS=$(grep -rl --include='*.md' -e "$n" "$ROOT" 2>/dev/null \
@@ -501,8 +501,8 @@ fi
 
 # 4b tier-band table rows outside agents/pm.md and the team's agents/pm.local.md (band cell shape: '| 45-75K |')
 # agents/pm.local.md holds a two-root team's own rows; a single-root deployment edits agents/pm.md itself.
-BAND_EXCL='^(kit/|holiday/|reviews/|agents/pm\.md|agents/archive/|messages/|memory/|pm-decisions-archive-[^/]*\.md)'
-[ "$TWO_ROOT" = 1 ] && BAND_EXCL='^(kit/|holiday/|reviews/|agents/pm\.md|agents/pm\.local\.md|agents/archive/|messages/|memory/|pm-decisions-archive-[^/]*\.md)'
+BAND_EXCL='^(kit/|holiday/|reviews/|agents/pm\.md|agents/archive/|messages/|memory/|pm-decisions-archive-[^/]*\.md$)'
+[ "$TWO_ROOT" = 1 ] && BAND_EXCL='^(kit/|holiday/|reviews/|agents/pm\.md|agents/pm\.local\.md|agents/archive/|messages/|memory/|pm-decisions-archive-[^/]*\.md$)'
 BAND_HITS=$(grep -rlE --include='*.md' '\|\s*[0-9]{1,3}-[0-9]{1,3}K\s*\|' "$ROOT" 2>/dev/null \
   | sed "s|^$ROOT/||" | grep -vE "$BAND_EXCL$WT_EXCL")
 if [ -n "$BAND_HITS" ]; then
@@ -513,7 +513,7 @@ fi
 
 # 4c model assignments outside roster + wrappers (heuristic on common model-name shapes)
 MODEL_RE='^[-*]?\s*([Mm]odel|[Mm]odel name)\s*[:=]\s*"?(opus|sonnet|haiku|fable|gpt-[a-z0-9]|o[0-9])'
-MODEL_EXCL='^(kit/|holiday/|reviews/|agents/roster\.md|\.claude/agents/|agents/lifecycle\.md|pm-decisions\.md|pm-decisions-archive-[^/]*\.md|memory/|messages/|agents/archive/|decisions/)'
+MODEL_EXCL='^(kit/|holiday/|reviews/|agents/roster\.md|\.claude/agents/|agents/lifecycle\.md|pm-decisions\.md|pm-decisions-archive-[^/]*\.md$|memory/|messages/|agents/archive/|decisions/)'
 MODEL_HITS=$(grep -rlE --include='*.md' "$MODEL_RE" "$ROOT" 2>/dev/null \
   | sed "s|^$ROOT/||" | grep -vE "$MODEL_EXCL$WT_EXCL")
 if [ -n "$MODEL_HITS" ]; then

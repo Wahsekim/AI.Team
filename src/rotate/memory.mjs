@@ -11,7 +11,7 @@ export function cutMemory(lines, { counterNames }) {
   const older = new Set(dated.slice(0, -MEMORY_BLOCKS)), keeps = new Set();
   let stays = true;
   lines.forEach((line, at) => { if (HEADING.test(line)) stays = !older.has(at); if (stays) keeps.add(at); });
-  return { from: dated[0], keeps, said: [`the counters and the last ${Math.min(dated.length, MEMORY_BLOCKS)} dated blocks`], held: null,
+  return { from: dated[0], keeps, said: [`the counters and the last ${Math.min(dated.length, MEMORY_BLOCKS)} dated blocks`], held: null, endsAt: at => HEADING.test(lines[at]),
     unit: moved => `${moved.filter(line => DATED_BLOCK.test(line)).length} dated blocks`, archiveOf: moved => datedName('pm-archive-', moved, DATE),
     check: () => {
       // Readers take the first line of a counter's name.

@@ -60,9 +60,10 @@ export const INSTALLED = { ...LIVE, active: 'Live: Router/Worker mode of this te
 // line of a switch into Router/Worker mode or of a change of limits, confirmed at a terminal. Null when no line carries one.
 export const AT_TERMINAL = 'by its code, typed at an interactive terminal';
 export const BINDING = new RegExp(`^\\d{4}-\\d{2}-\\d{2} (?:MODE SWITCH|LIMITS CHANGED): .*; proposal sha256:[a-f0-9]{64} was confirmed ${AT_TERMINAL}(?:\\. .*)?; limits (sha256:[a-f0-9]{64})\\.$`);
+export const limitsIn = text => text.split(/\r?\n/).reduce((last, line) => BINDING.exec(line)?.[1] ?? last, null);
 export function boundLimits(instance) {
   let text; try { text = readFileSync(join(instance, LEDGER), 'utf8'); } catch { return null; }
-  return text.split(/\r?\n/).reduce((last, line) => BINDING.exec(line)?.[1] ?? last, null);
+  return limitsIn(text);
 }
 // The validator's warning for a live team: limits no ledger line binds start no batch. Null when a line binds them.
 export function unboundLimits(instance) {

@@ -10,7 +10,7 @@ import { openOf } from '../router-worker/review-outside-rest.mjs';
 import { openIn } from '../router-worker/review-resolve.mjs';
 import { currentMode } from '../router-worker/switch.mjs';
 import { COUNTERS, counterOf, entryNumbers } from '../router-worker/upkeep.mjs';
-import { ARCHIVE } from './plan.mjs';
+import { ARCHIVE } from './caps.mjs';
 
 // Kept by hand beside the counters upkeep.mjs reads.
 const BY_HAND = ['last_audit_lifecycle_entry'], VALUES = ['coaching_triggers_queued', 'feature_cycles_since_hardening'];
@@ -32,13 +32,16 @@ function archivesOf(instance) {
   return names.filter(name => /^(lifecycle|pm-decisions-archive|pm-archive)-.*\.md$/.test(name)).sort().map(name => ({ name, text: readExact(instance, `${ARCHIVE}/${name}`) }));
 }
 
-// Whether reconcile-run.mjs has nothing left to do for the run: it finds the block of the run in the live log only.
-function finishedIn(instance, runs) {
+// Why the kit's own test does not show the run as finished, or null. What cannot be decided is not finished.
+function unfinishedIn(instance, runs) {
   return id => {
-    if (monitoringOf(instance, id).status === 'missing') return false;
-    const run = runs.find(entry => entry.runId === id);
-    if (!run || run.records.result.state === 'missing') return true;
-    try { return reconciledOf(instance, id, trusted(run).result); } catch { return false; }
+    if (monitoringOf(instance, id).status === 'missing') return 'has no attestation';
+    const run = runs.find(entry => entry.runId === id), record = `(${BATCHES}/${id}/return.json)`;
+    if (!run || run.records.result.state === 'missing') return `has no return record ${record}, so nothing shows that it is reconciled,`;
+    const { result } = trusted(run);
+    if (!result) return `has a return record that its close does not confirm ${record}`;
+    try { return reconciledOf(instance, id, result) ? null : 'is not reconciled: its message block is not in its day file under messages/,'; }
+    catch (error) { return `has a day file under messages/ that cannot be read (${said(error)})`; }
   };
 }
 function unfinishedReviews(instance, runs) {
@@ -53,7 +56,7 @@ export function stateOf(instance, today) {
   readExact(instance, ESCALATIONS);
   const runs = readArchive(instance), unfinished = unfinishedReviews(instance, runs);
   const escalations = [...numberedEscalations(instance).filter(item => item.open).map(item => item.entry), ...unfinished.flatMap(id => escalationsOf(instance, id))];
-  return { today, archives: archivesOf(instance), finished: finishedIn(instance, runs), entries: entryNumbers(instance),
+  return { today, archives: archivesOf(instance), unfinishedRun: unfinishedIn(instance, runs), entries: entryNumbers(instance),
     counters: [...Object.keys(COUNTERS), ...BY_HAND].map(name => ({ name, n: counterOf(instance, name)?.n })).filter(counter => counter.n), counterNames: [...Object.keys(COUNTERS), ...BY_HAND, ...VALUES],
     live: currentMode(instance).name === 'router-worker', unfinished: new Set(unfinished), escalations: new Set(escalations.map(entry => entry.id)), outside: outsideReview(instance) };
 }
