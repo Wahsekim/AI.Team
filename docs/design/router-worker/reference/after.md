@@ -348,7 +348,7 @@ At the end it exits 2 for each verdict that needs you, with
 | Reason | What you do |
 |---|---|
 | `high-finding` | contest it once with `review --object`, or accept it: `resolve` then holds the ticket |
-| `amber` | nothing to contest and nothing held: the ticket is committed. Decide what to do with the concern. With `--pass-amber`, only a ticket with a rule not checked |
+| `amber` | nothing to contest and nothing held: the ticket is committed. Decide what to do with the concern. With `--pass-amber`, only a ticket with a rule not checked or with no text of its concern on record |
 | `objected` | your one objection is made: get the second answer and judge it, with `--accept <id>` for each finding kept or unanswered that you accept; any other goes to the owner. `resolve` refuses until then |
 | `not-obtained` | nothing to contest: `resolve` holds the review's tickets |
 | `verification-failed` | the brief was made with a failed command, as above. `resolve` refuses, with only `abort` left, when the tree holds only what would be committed and no ticket is held |
@@ -405,12 +405,15 @@ background.
 
 **`--pass-amber`**, on `finish` and `close`, is for a count-directed run: an
 `AMBER` is no stop, also beside a HIGH the second answer withdrew or lowered.
-An `AMBER` ticket with a rule `not-checked` still stops, and the summary names
-the rule. Every other stop stays. Each concern the flag passed is one sealed
-line (`stage: "amber-concern"`, `runId`, `reviewer`, `ticket`, `finding`,
-`outcome: "passed"`, `at`) in `reviews/amber-concerns.jsonl`, written before
-`resolve` and once per batch, reviewer and ticket. One you passed with `--past`
-is not recorded. The end of the summary, `settle`'s `upkeep.next` and the
+An `AMBER` ticket still stops when a rule is `not-checked` or its verdict holds
+no text of the concern, and the summary says which. Every other stop stays. Each
+concern the flag passed is one sealed line (`stage: "amber-concern"`, `runId`,
+`reviewer`, `ticket`, `finding`, `outcome: "passed"`, `at`) in
+`reviews/amber-concerns.jsonl`, written before `resolve` and once per batch,
+reviewer and ticket. `finding` holds the LOW concerns of the ticket when the
+reviewer gave no finding text. An `AMBER` beside a HIGH is recorded once you
+passed the HIGH with `--past`. An `AMBER` whose own stop you passed so is not
+recorded. The end of the summary, `settle`'s `upkeep.next` and the
 dashboard name the open ones until you decide:
 
 ```sh

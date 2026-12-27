@@ -68,7 +68,7 @@ export const said = (step, s, o, ran) => {
 const REASONS = {
   tickets: ({ id, item, finding, findings = [] }) => findings.length
     ? findings.map(entry => `${entry.id} HIGH ${entry.rule} ${entry.file}:${entry.line} ${JSON.stringify(entry.summary)}`) : item === 'AMBER' ? [`${id} AMBER ${JSON.stringify(finding)}`] : [],
-  unchecked: ({ id, notChecked }) => [`${id} AMBER with rule(s) not checked: ${notChecked.join(', ')}. --pass-amber does not pass it`],
+  unchecked: ({ id, notChecked }) => [`${id} AMBER with ${notChecked?.length ? `rule(s) not checked: ${notChecked.join(', ')}` : 'no text of its concern on record: read the report'}. --pass-amber does not pass it`],
   held: ({ ticket, reason, waitsOn, patch }) => [`held ${ticket} (${reason}${waitsOn ? ` on ${waitsOn.join(', ')}` : ''}): ${patch}`],
   commits: () => [],
 };

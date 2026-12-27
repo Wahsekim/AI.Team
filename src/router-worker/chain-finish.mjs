@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { plain, readJSON } from './batch-files.mjs';
 import { shellWord } from './batch-limits.mjs';
 import { commandsOf } from './chain-child.mjs';
-import { recordPassed } from './amber-concerns.mjs';
+import { recordPassed, withConcernsNow } from './amber-concerns.mjs';
 import { concernsLeft, orNamed, refusalOf, reporterOf } from './chain-report.mjs';
 import { chainState, reviewCallsOf, tipOf, unwrittenLines } from './chain-state.mjs';
 import { awaitsPush, deliveryIn, misnamed, moreOf, waitsFor, yoursNext } from './chain-delivery.mjs';
@@ -112,7 +112,7 @@ function yoursOf(s, o, warned) {
   const root = shellWord(shown(o.root)), line = (command, rest) => `  ${typed(['rw-batch.mjs', command])} --instance ${root} --run ${s.runId}${rest}`;
   const commit = s.commit.record, { upkeep } = s.settlement.record, last = s.delivery.record?.state;
   const calls = reviewCallsOf(o.root, s), unwritten = unwrittenLines(calls, s.runId, o.root), entries = calls.filter(call => !call.external && call.entry !== 'closed').map(call => `${call.reviewer} attempt ${call.attempt} (${call.entry})`);
-  const next = stepsStanding(upkeep).map(text => `  ${text}`);
+  const next = withConcernsNow(o.root, stepsStanding(upkeep)).map(text => `  ${text}`);
   const deliver = last ? [`delivery: ${last} is on record`, ...yoursNext(s, more => lineOf(s, o, o.past, more))] : !awaitsPush(s) ? []
     : [`push ${commit.branch} if the owner approved it, git fetch, then:`, `  ${lineOf(s, o, o.past, ' --pushed "<remote>/<branch>"')}`];
   return [...(warned.length ? ['what commit warned of:', ...warned.map(text => `  ${text}`)] : []), ...escalatedLine(s, o), ...concernsLeft(o.root, s.runId), ...(entries.length ? [`lifecycle entries of reviewer calls that are not closed (lifecycle-entry.mjs): ${entries.join(', ')}`] : []),

@@ -108,7 +108,8 @@ offline on transcript fixtures.
   different results, or a ticket listed more than once with different
   verdicts, is refused. Any gap refuses the report. A failed rule rejects the
   ticket; `AMBER` does not (the ticket is committed and the PM decides what to
-  do with the concern, kept as `finding`; one that `--pass-amber` passed stays
+  do with the concern, kept as `finding`, which holds the ticket's LOW concerns
+  when the reviewer gave no finding text; one that `--pass-amber` passed stays
   listed until then: [The chained commands](after.md#the-chained-commands)). A single `not-checked` is
   recorded in the verdict and the ledger.
 - **Report schema 2** (ADR 0012, decisions 1 to 3). The batch review's report

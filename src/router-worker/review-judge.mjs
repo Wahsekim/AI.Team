@@ -271,6 +271,9 @@ function lowOf(id, brief, rows, { low }, gap) {
   return off?.length === 0 ? low : null;
 }
 
+// What the reviewer says of a ticket: its finding, or for an AMBER without one, its LOW concerns. An earlier kit's brief asked for them as text.
+const sayingOf = (item, low) => said(item?.finding) || (item?.verdict === 'AMBER' ? (low ?? []).map(entry => said(entry.concern ?? entry)).join('; ') : '');
+
 // A HIGH finding's identity (ADR 0012, decision 12), where it points and its one-line summary.
 export const findingKey = (brief, reviewer, ticket, entry) => ({ runId: brief.runId, reviewer, briefAttempt: brief.attempt, ticket, id: entry?.id, rule: entry?.rule, file: said(entry?.file, Infinity), line: entry?.line, summary: said(entry?.risk) });
 // ADR 0011, decision 13, with the owner's answer of 2026-11-20: only a failed rule rejects a ticket, a RED verdict
@@ -313,7 +316,7 @@ export function derive(report, brief, reviewer, product, schema = 1) {
       if (item?.verdict === 'AMBER' && low?.length === 0) gap('REVIEW_VERDICT_MISMATCH', `Ticket ${id}: AMBER with no LOW finding in low`);
       linkFindings(id, brief, rows, mine, gap);
       // ADR 0012, decision 4: the verdict is provisional; each HIGH finding gets its result when the review is finalized.
-      return { id, verdict: fails.length ? 'rejected' : 'passed', item: item?.verdict ?? null, fails, notChecked, finding: said(item?.finding), low: low?.length ?? 0,
+      return { id, verdict: fails.length ? 'rejected' : 'passed', item: item?.verdict ?? null, fails, notChecked, finding: sayingOf(item, low), low: low?.length ?? 0,
         findings: mine.map(entry => findingKey(brief, reviewer, id, entry)) };
     }
     const control = item?.control;

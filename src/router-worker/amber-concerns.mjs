@@ -11,7 +11,7 @@ import { sealedLines } from './sealed-lines.mjs';
 // ADR 0012, note of 2026-12-27: the AMBER concerns `--pass-amber` let pass, and the PM's decision on each. One sealed line for each;
 // the latest on a run, reviewer and ticket counts, and the concern is open while that is `passed`.
 export const CONCERNS_FILE = 'reviews/amber-concerns.jsonl';
-const STAGE = 'amber-concern', LEDGER = 'pm-decisions.md', PASSED = 'passed', OUTCOMES = ['acted', 'declined'], REASON = 300, SHOWN = 10;
+const STAGE = 'amber-concern', LEDGER = 'pm-decisions.md', PASSED = 'passed', OUTCOMES = ['acted', 'declined'], REASON = 300, SHOWN = 10, UNREAD = 'The AMBER concerns could not be read', UNDECIDED = 'AMBER concern(s) passed with --pass-amber are undecided';
 const DECIDE = 'rw-batch.mjs amber-decide --instance <instance-root> --run <run id> --reviewer <reviewer> --ticket <id> --outcome acted|declined --reason "<why>"';
 
 const need = (condition, reason) => { if (!condition) throw new Refusal(reason); };
@@ -66,6 +66,8 @@ export function undecidedConcernStep(instance) {
   let open;
   try { open = openConcerns(instance).map(({ runId, reviewer, ticket }) => `${runId} ${ticket} (${reviewer})`); }
   // Whatever the file holds, settle goes on.
-  catch (error) { return `The AMBER concerns could not be read (${error.message}); the next settle reads them again`; }
-  return open.length ? `${open.length} AMBER concern(s) passed with --pass-amber are undecided: ${open.slice(0, SHOWN).join(', ')}${open.length > SHOWN ? ', ...' : ''}. Decide each with: ${DECIDE}` : null;
+  catch (error) { return `${UNREAD} (${error.message}); the next settle reads them again`; }
+  return open.length ? `${open.length} ${UNDECIDED}: ${open.slice(0, SHOWN).join(', ')}${open.length > SHOWN ? ', ...' : ''}. Decide each with: ${DECIDE}` : null;
 }
+// The steps of a kept settlement, with the one on these concerns as the record is now.
+export const withConcernsNow = (instance, steps) => steps.flatMap(text => text.startsWith(UNREAD) || /^\d+ /.test(text) && text.includes(UNDECIDED) ? undecidedConcernStep(instance) ?? [] : text);

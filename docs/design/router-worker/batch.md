@@ -228,8 +228,8 @@ that `after` names:
 
 A failed rule rejects the ticket. `AMBER` does not: the ticket is committed
 and the PM decides what to do with the concern. One that `--pass-amber` passed
-stays listed until `amber-decide`. An `AMBER` ticket with a rule not checked
-still stops. `--ticket <id>` (quote
+stays listed until `amber-decide`. An `AMBER` ticket with a rule not checked,
+or with no text of its concern, still stops. `--ticket <id>` (quote
 an id with `#` for the shell: `--ticket '#12'`) adds an elective review of
 a ticket that passed with changes; it binds like a required one.
 

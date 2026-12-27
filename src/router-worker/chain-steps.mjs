@@ -5,6 +5,7 @@ import { KitError } from './kit-error.mjs';
 import { digest as digestOf } from '../loop/contracts.mjs';
 import { declinedIn } from './owner-step.mjs';
 import { decidedIn } from './output-sizes.mjs';
+import { short } from './chain-summary.mjs';
 import { wordsConflict } from '../loop/monitoring-attestation.mjs';
 
 // The steps of a batch after the engine, in the order of the runbook ("The order of a batch"), judged on a state of chain-state.mjs.
@@ -68,17 +69,19 @@ function stopBeforeAmber({ verdict, dialogue }) {
   return verdict.provisional && verdict.tickets.some(item => item.verdict === 'rejected') ? 'high-finding' : null;
 }
 // `resolve` finalizes what the PM let pass; a second answer leaves an AMBER beside it undecided.
-const ambersOf = review => stopBeforeAmber(review) || review.verdict.finalizes === 'resolve' ? [] : review.verdict.tickets.filter(item => item.item === 'AMBER');
-const passes = (item, o) => Boolean(o.passAmber) && !item.notChecked?.length;
+const ambersOf = review => review.verdict.finalizes === 'resolve' ? [] : review.verdict.tickets.filter(item => item.item === 'AMBER');
+const passes = (item, o) => Boolean(o.passAmber && item.finding?.trim()) && !item.notChecked?.length;
 function reviewStop(review, o = {}) {
   if (!read(review) || !judged(review)) return null;
-  const { verdict, dialogue, failedRuns } = review, { tickets, refusals } = verdict, first = stopBeforeAmber(review), held = ambersOf(review).filter(item => !passes(item, o));
+  const { verdict, dialogue, failedRuns } = review, { tickets, refusals } = verdict, first = stopBeforeAmber(review), held = first ? [] : ambersOf(review).filter(item => !passes(item, o));
   if (!first && !held.length) return briefStop(review);
   const unchecked = o.passAmber && held.length ? { unchecked: held.map(({ id, notChecked }) => ({ id, notChecked })) } : {};
   return { why: first ?? 'amber', digest: first === 'objected' ? dialogue.digest : verdict.digest, show: { ...unchecked, tickets, refusals, failedRuns } };
 }
+// Whether nothing but an AMBER is left to decide: a HIGH holds back the AMBER beside it until --past passes that stop.
+const downToAmber = (reviewer, review, o) => { const first = stopBeforeAmber(review); return !first || (first === 'high-finding' && o.past.includes(`review-${reviewer}:${short(review.verdict.digest)}`)); };
 // The AMBER tickets --pass-amber lets pass now: none once the reviews are resolved, since the PM may have passed those by hand.
-export const passedAmbers = (s, o) => !o.passAmber || !reviewing(s) || resolved(s) ? [] : Object.entries(s.reviews).filter(([, review]) => read(review) && judged(review))
+export const passedAmbers = (s, o) => !o.passAmber || !reviewing(s) || resolved(s) ? [] : Object.entries(s.reviews).filter(([reviewer, review]) => read(review) && judged(review) && downToAmber(reviewer, review, o))
   .flatMap(([reviewer, review]) => ambersOf(review).filter(item => passes(item, o)).map(({ id, finding }) => ({ reviewer, ticket: id, finding })));
 
 function settleStop(s) {

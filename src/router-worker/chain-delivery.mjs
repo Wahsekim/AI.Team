@@ -19,6 +19,7 @@ export function deliveryIn(words) {
   const delivery = {}, argv = [];
   for (let i = 0; i < words.length; i += 2) {
     const name = Object.hasOwn(FLAGS, words[i]) ? FLAGS[words[i]] : null;
+    if (words[i] === '--pass-amber') { argv.push(words[i]); i -= 1; continue; }
     if (!name) { argv.push(...words.slice(i, i + 2)); continue; }
     const alone = name === 'merged' && (words[i + 1] === undefined || words[i + 1].startsWith('--')), value = alone || words[i + 1];
     if (Object.hasOwn(delivery, name) || !FORMS[name](value)) return null;
