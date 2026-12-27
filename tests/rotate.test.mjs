@@ -275,6 +275,34 @@ test('pm-decisions: only the newest record of a rotation stays, and the older on
   const cut = team(t, { [PD]: grown, ...planted(first, kept), ...planted(second, moved) }); cut.written(); assert.equal(cut.read(PD), live); assert.deepEqual(cut.archives(), f.archives());
 });
 
+{
+  const same = '2026-11-01 checked, nothing to do\n', long = n => `${day(n)} long ${n} ${'v'.repeat(6000)}\n`, longs = (from, to) => range(from, to).map(long).join('');
+  const quiet = '## 2026-10-01 - quiet\n\n- nothing to do\n\n', big = n => block(n).repeat(18), rotations = /^Rotated .*\n/gm;
+  const cases = [[PD, HEADER, [same + same + longs(1, 19), same + longs(20, 39), same + longs(40, 59)], 'pm-decisions-archive-'], [PM, memory('', 0), [quiet + quiet + block(2).replace('z', 'z'.repeat(40000)), quiet + big(3), quiet + big(4)], 'pm-archive-']];
+  for (const [path, head, grown, prefix] of cases) test(`${path}: a finished rotation is never taken for one that was cut off, however often its lines come back`, t => {
+    const f = team(t, { [path]: head }), order = [];
+    for (const [turn, more] of grown.entries()) {
+      f.put(path, f.read(path) + more); const before = f.read(path); f.written();
+      const fresh = f.archives(prefix).filter(name => !order.includes(name)); assert.equal(fresh.length, 1, `${path}, rotation ${turn + 1}`); order.push(...fresh);
+      const held = [...order.map(name => f.read(`${ARCHIVE}/${name}`)), f.read(path).replace(rotations, '').slice(head.length)].join('').replace(rotations, '');
+      assert.equal(held, grown.slice(0, turn + 1).join(''), `${path}, rotation ${turn + 1}: every line is in one place, in order`);
+      const cut = team(t, { [path]: before, ...Object.fromEntries(order.map(name => [`${ARCHIVE}/${name}`, f.read(`${ARCHIVE}/${name}`)])) }); cut.written();
+      assert.equal(cut.read(path), f.read(path), `${path}, rotation ${turn + 1}: cut off after its archive, it is finished`); assert.deepEqual(cut.archives(prefix), f.archives(prefix));
+    }
+    assert.equal(f.read(path).match(rotations).length, 1, 'the newest record alone stays');
+  });
+}
+
+test('memory: a log with no rule under its counters rotates, and pm-start reads the same slice', t => {
+  const text = memory('last_coaching_lifecycle_entry: none\n', 20).replace('---\n\n', ''), f = team(t, { [PM]: text }); f.written();
+  const { counters, blocks } = memorySlice(f.read(PM)); assert.deepEqual({ counters, blocks }, { counters: memorySlice(text).counters, blocks: memorySlice(text).blocks });
+});
+
+test('lifecycle: a second rotation of entries that differ in their numbers alone goes on', t => {
+  const f = team(t, { [LC]: lifecycle(201, entries(1, 200)) }); f.written(); f.put(LC, f.read(LC).replace('**201**', '**401**') + entries(201, 400)); f.written();
+  assert.deepEqual(f.archives(), ['lifecycle-n000001_000190.md', 'lifecycle-n000191_000390.md']); assert.deepEqual(numbers(f.read(LC)), range(391, 400));
+});
+
 test('pm-decisions: a log that stays over its cap is not rotated again for its record line alone', t => {
   const f = team(t, { [PD]: `${HEADER}${Array.from({ length: 30 }, (_, i) => `${day(i)} ${'v'.repeat(6000)}\n`).join('')}` }); f.written(); const after = f.all();
   assert.match(f.written(), /nothing can move/); assert.deepEqual(f.all(), after);
