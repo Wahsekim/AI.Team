@@ -394,6 +394,17 @@ work and counts its runs", where it says the count refuses nothing and where
 it matches runs by overlapping paths. Detail: "What "before" does, in order",
 the paragraphs "Earlier runs of a ticket" and "At most two retries".
 
+**Note of 2026-12-27: the links are followed in both directions.** The kit
+followed them back only, so two new ids that each continued the same ticket did
+not see each other's runs, and the work of one ticket could run without end
+under new ids. The runs of a ticket are now those of every ticket linked to it
+by id, `continues` or resumed patch, whichever way the links lead. The token
+bound of ADR 0011 (amendment of 2026-12-27) sums the same runs. The halves of a
+split, filed in one batch, stay apart: neither counts the runs of the other, nor
+those reached only through it. A commit closes the earlier runs of its
+own ticket, as before, and the links filed until then to and from that ticket
+for this wider count. The cap and the bound do not change.
+
 ### 2026-11-27: packages of one repository
 
 Status: Accepted.

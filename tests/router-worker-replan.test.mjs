@@ -281,3 +281,60 @@ test('a ticket whose settled runs spent more than twice its authorization goes t
   assert.ok(both.errors[1].reason.includes(`${r3} (not metered)`), both.errors[1].reason);
   assert.deepEqual(f.lines('reviews/escalations.jsonl').slice(1).map(line => [line.kind, line.runIds]), [['attempts-exhausted', [r1, r2, r3]], ['tokens-exhausted', [r1, r2, r3]]]);
 });
+
+// US-01 and US-02, which continues it, each ran once; `third` continues US-01 too.
+async function siblings(f) {
+  const file = 'src/list/a.js', r1 = (await ran(f, [ticket('US-01', [file])], [file])).open.runId;
+  const r2 = (await ran(f, [ticket('US-02', [file], { continues: 'US-01', replan: replan(1) })], [file])).open.runId;
+  return { r1, r2, third: batchOf(ticket('US-03', [file], { continues: 'US-01', replan: replan(2) })) };
+}
+
+test('a second new id that continues the same ticket counts the run of the first one', async t => {
+  const f = live(t), { r1, r2, third } = await siblings(f), opened = await f.before(third);
+  assert.equal(opened.errors, undefined, JSON.stringify(opened.errors)); assert.equal(abortBatch(f.common).errors, undefined);
+  assert.deepEqual(opened.tickets[0].earlierRuns, { runs: [{ runId: r1, ticket: 'US-01', status: 'not-passed' }, { runId: r2, ticket: 'US-02', status: 'not-passed' }], count: 2 });
+});
+
+test('a second new id that continues the same ticket counts the tokens of the first one', async t => {
+  const f = live(t), limit = bound(f), { r1, r2, third } = await siblings(f);
+  spend(f, r1, { 'US-01': 1000 }); spend(f, r2, { 'US-02': limit - 999 });
+  assert.equal(refusal(await f.before(third))?.code, 'TICKET_TOKENS_EXHAUSTED');
+  const [escalation] = f.lines('reviews/escalations.jsonl');
+  assert.deepEqual([escalation.tickets, escalation.runIds, escalation.spentTokens], [['US-01', 'US-02'], [r1, r2], limit + 1]);
+});
+
+test('new ids that each continue the same ticket share its three runs, and so does that ticket filed again', async t => {
+  const f = live(t), file = 'src/list/a.js', from = (id, n) => ticket(id, [file], { continues: 'US-01', replan: replan(n) });
+  await ran(f, [ticket('US-01', [file])], [file]);
+  for (const [i, id] of ['US-02', 'US-03'].entries()) await ran(f, [from(id, i + 1)], [file]);
+  const fourth = refusal(await f.before(batchOf(from('US-04', 3))));
+  assert.equal(fourth?.code, 'TICKET_ATTEMPTS_EXHAUSTED');
+  const [escalation] = f.lines('reviews/escalations.jsonl');
+  assert.deepEqual([escalation.ticket, escalation.tickets, escalation.runIds.length], ['US-03', ['US-01', 'US-02', 'US-03'], 3]);
+  assert.equal(refusal(await f.before(batchOf(ticket('US-01', [file], { replan: replan(3) }))))?.code, 'TICKET_ESCALATED');
+});
+
+test('a new id whose only earlier runs are those of another continuation is replanned too', async t => {
+  const f = live(t), a = 'src/list/a.js', b = 'src/list/b.js';
+  const first = await ran(f, [ticket('US-08', [b]), ticket('US-01', [a], { dependsOn: ['US-08'] })], [b]);
+  assert.deepEqual(first.after.tickets.map(entry => entry.status), ['not-passed', 'not-run']);
+  const r2 = (await ran(f, [ticket('US-02', [a], { continues: 'US-01' })], [a])).open.runId;
+  const third = extra => batchOf(ticket('US-03', [a], { continues: 'US-01', ...extra }));
+  const bare = refusal(await f.before(third()));
+  assert.match(bare?.reason, new RegExp(`US-03 ran before.*${r2} as US-02`)); assert.ok(bare.reason.includes(`batches/${r2}/after.json`), bare.reason);
+  const opened = await f.before(third({ replan: replan(1) }));
+  assert.equal(opened.errors, undefined, JSON.stringify(opened.errors)); assert.equal(opened.tickets[0].earlierRuns.count, 1);
+  assert.equal(abortBatch(f.common).errors, undefined);
+});
+
+test('the halves of a split filed in one batch keep their own runs and tokens', async t => {
+  const f = live(t), limit = bound(f), files = { 'US-02': 'src/list/a.js', 'US-03': 'src/list/b.js' };
+  const half = (id, n) => ticket(id, [files[id]], { continues: 'US-01', replan: replan(n) });
+  const r1 = (await ran(f, [ticket('US-01', Object.values(files))], Object.values(files))).open.runId;
+  const two = await ran(f, [half('US-02', 1), half('US-03', 1)], Object.values(files), [1, 2]), r2 = two.open.runId;
+  assert.deepEqual(two.after.tickets.map(entry => entry.status), ['not-passed', 'not-passed']);
+  spend(f, r1, { 'US-01': 1000 }); spend(f, r2, { 'US-02': limit - 1000, 'US-03': limit - 1000 });
+  const opened = await f.before(batchOf(half('US-02', 2), half('US-03', 2)));
+  assert.equal(opened.errors, undefined, JSON.stringify(opened.errors)); assert.equal(abortBatch(f.common).errors, undefined);
+  assert.deepEqual(opened.tickets.map(entry => entry.earlierRuns), ['US-02', 'US-03'].map(id => ({ runs: [{ runId: r1, ticket: 'US-01', status: 'not-passed' }, { runId: r2, ticket: id, status: 'not-passed' }], count: 2 })));
+});

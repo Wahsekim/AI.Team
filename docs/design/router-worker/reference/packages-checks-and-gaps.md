@@ -540,10 +540,11 @@ refuse as drafted record none: the PM corrects the draft.
 - **Earlier runs are told by id, by `continues` and by the saved patch a ticket
   resumes.** The same work filed under a new id and done again from nothing,
   with no `continues`, starts a new count: the kit cannot tell it from new
-  work, and the field is the PM's to fill. Links are followed back only: an
-  earlier id filed again after the work went on under a new one carries its
-  own runs, not those of the tickets that continued it. So does a copy of a saved patch edited outside `left/` and
-  `reviews/held/`. A run that was not committed although the work later landed
+  work, and the field is the PM's to fill. So does a copy of a saved patch edited outside `left/` and
+  `reviews/held/`. The count is read when a batch opens: several tickets of one
+  batch that continue the same work each open on the runs before it. Such tickets
+  are the halves of a split and stay apart afterwards; a half filed in a later
+  batch than the other counts the other's runs without a commit. A run that was not committed although the work later landed
   under another id still counts. A batch aborted before `after` is not
   archived and is not counted, nor is an archive whose batch record cannot be
   read, and an archive whose after record cannot be read counts as no earlier

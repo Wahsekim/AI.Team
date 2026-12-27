@@ -115,7 +115,7 @@ export function saveLeftWork({ teamRoot, instanceRoot, runId }) {
       const by = out.patch === byAfter.get(ticket.id)?.patch ? 'after' : out.patch.startsWith(`${LEFT}/`) ? 'left' : resolved.has(ticket.id) ? 'resolve' : 'abort', also = [...new Set(found)].filter(path => path && path !== out.patch && exists(join(instance, path)));
       // Its earlier runs are looked up per ticket: the lookup lists the saved patches once, and this loop saves one per ticket.
       // The HEAD is compared here; whether the patch still gives the content that passed, only before can tell, once it applies it.
-      const checked = resumeChecked({ instance, productRoot, ticket, patch: out.patch }), resume = resumeFrom(out.patch, checked), passed = resume.resume && !needsExec(ticket) && passedIn(instance, ticket.id, resume.resume, earlierRuns(instance, archived)(ticket, { patch: resume.resume }).every), alone = passed && !passed.problem && passed.batch.productHead === head;
+      const checked = resumeChecked({ instance, productRoot, ticket, patch: out.patch }), resume = resumeFrom(out.patch, checked), passed = resume.resume && !needsExec(ticket) && passedIn(instance, ticket.id, resume.resume, earlierRuns(instance, archived)(ticket, { patch: resume.resume }).line), alone = passed && !passed.problem && passed.batch.productHead === head;
       return { entry: { ticket: ticket.id, state: 'patch', patch: out.patch, by, ...(also.length ? { also } : {}), ...resume, ...(alone ? { checkOnly: true } : {}) }, now: inTree, edits: Boolean(checked.plan?.paths.some(path => exists(join(productRoot, path)))) };
     }).filter(Boolean);
     // Two tickets that share a file are checked alone together or not at all (batch.mjs), so one is offered only with the other.

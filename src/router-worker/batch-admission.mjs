@@ -55,7 +55,7 @@ function spentIn(instance, run) {
   return entry && Number.isSafeInteger(entry.spentTokens) ? entry.spentTokens : null;
 }
 // ADR 0010, amendment of 2026-11-27: a ticket that ran before and was not committed is replanned, not handed out again. One whose
-// runs without a commit reached the cap, or spent over the token bound, goes to the owner; the others carry a replan unlike the one their latest run froze.
+// runs without a commit reached the cap, or spent over the token bound, goes to the owner; the others carry a replan unlike the one the latest run of their own line froze.
 function checkRunsAgain(instance, tickets, ran, { authorizationPerTicket: authorization }) {
   tickets.forEach((ticket, i) => need(!ran[i].stranger, `Ticket ${ticket.id}: continues names ${plain(ran[i].stranger)}, and no archived batch holds a ticket of that id. Name the id of the earlier ticket as its batch filed it, or leave the field out`));
   const at = new Date().toISOString(), filed = tickets.map((ticket, i) => ({ ticket, runs: ran[i].every.map(run => ({ ...run, spentTokens: spentIn(instance, run) })) }));
@@ -66,11 +66,11 @@ function checkRunsAgain(instance, tickets, ran, { authorizationPerTicket: author
     ...(over.length ? [new Refusal(`${over.map(({ ticket, runs, entry }) => `Ticket ${ticket.id} ${spendSaid({ ...entry, runs, ticket: ticket.id })}`).join('; ')}. ${raisedSaid(over)}`, 'TICKET_TOKENS_EXHAUSTED')] : []),
   ]);
   tickets.forEach((ticket, i) => {
-    const { count, runs, replan } = ran[i], last = runs.at(-1);
+    const { count, runs, line, replan } = ran[i], last = runs.at(-1), own = line.at(-1) ?? last;
     need(count || ticket.replan === undefined, `Ticket ${ticket.id} carries a replan, but it never ran before in a batch the kit did not commit; a replan answers an earlier run. Leave the field out`);
     if (!count) return;
-    need(ticket.replan, `Ticket ${ticket.id} ran before and the kit did not commit it: ${count} earlier run(s), the latest in batch ${last.runId} as ${last.ticket} (${last.status}). A ticket that ran before, under its id, as the ticket it continues or as the one whose saved patch it resumes, is replanned, not handed out again. Read the evidence of that run: ${evidenceOf(instance, last)}. Decide whether it can be done, then add "replan": {"cause": "<why that run was not committed>", "feasible": "<why the ticket can be done as it is now written>", "change": "<what is different this time: the plan, the paths, the estimate, a split, a resumed patch>"}, each one line, and report it to the owner`);
-    need(!replan || REPLAN.some(key => replan[key] !== ticket.replan[key]), `Ticket ${ticket.id}: its replan is the one batch ${last.runId} froze for it, and that run was not committed; a ticket is not handed out again unchanged. Read the evidence of that run (${evidenceOf(instance, last)}) and write what is different this time`);
+    need(ticket.replan, `Ticket ${ticket.id} ran before and the kit did not commit it: ${count} earlier run(s), the latest in batch ${last.runId} as ${last.ticket} (${last.status}). A ticket that ran before, under its id, as the ticket it continues, as the one whose saved patch it resumes or as another ticket that takes up the same work, is replanned, not handed out again. Read the evidence of that run: ${evidenceOf(instance, last)}. Decide whether it can be done, then add "replan": {"cause": "<why that run was not committed>", "feasible": "<why the ticket can be done as it is now written>", "change": "<what is different this time: the plan, the paths, the estimate, a split, a resumed patch>"}, each one line, and report it to the owner`);
+    need(!replan || REPLAN.some(key => replan[key] !== ticket.replan[key]), `Ticket ${ticket.id}: its replan is the one batch ${own.runId} froze for it, and that run was not committed; a ticket is not handed out again unchanged. Read the evidence of that run (${evidenceOf(instance, own)}) and write what is different this time`);
   });
 }
 
