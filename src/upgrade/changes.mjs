@@ -22,12 +22,16 @@ function hashOf(root, path) {
   return digest(entry.isSymbolicLink() ? `link ${readlinkSync(at)}` : readFileSync(at), entry.mode);
 }
 
-// The uncommitted paths of the instance, relative to it, each with a hash of what it holds.
-export function uncommitted(root) {
+// The uncommitted paths of the instance, relative to it, each with the two letters git status gives it.
+function statusOf(root) {
   const prefix = git(root, 'rev-parse', '--show-prefix')?.trim(), listed = git(root, 'status', '--porcelain', '-z', '--untracked-files=all', '--no-renames', '--ignore-submodules=none', '--', '.');
   if (prefix === undefined || listed === null) throw Error('git status failed in the instance');
-  return new Map(listed.split('\0').filter(Boolean).map(record => record.slice(3 + prefix.length)).map(path => [path, hashOf(root, path)]));
+  return listed.split('\0').filter(Boolean).map(record => [record.slice(3 + prefix.length), record.slice(0, 2)]);
 }
+// The uncommitted paths of the instance, relative to it, each with a hash of what it holds.
+export const uncommitted = root => new Map(statusOf(root).map(([path]) => [path, hashOf(root, path)]));
+// The paths whose staged content is neither the last commit's nor the working file's: `git add` would replace it.
+const stagedApart = root => new Set(statusOf(root).filter(([, state]) => /^[^ ?!][^ ?!]$/.test(state)).map(([path]) => path));
 
 export function readRecord(root) {
   try { return JSON.parse(readFileSync(join(root, RECORD), 'utf8')); } catch { return null; }
@@ -76,7 +80,7 @@ export function toCommit(root, to) {
   const changed = uncommitted(root), record = readRecord(root), open = record?.to === to, { written, team } = open ? record : { written: {}, team: [] };
   const ported = open ? portedNow(root) : new Set(), known = new Set(['kit', ...(isKitEngine(root) ? [ENGINE] : [])]);
   if (ported.size) ported.add(REVIEW_FILE);
-  const foreign = ([path, hash]) => !known.has(path) && (team.includes(path) || (!ported.has(path) && written[path] !== hash));
+  const apart = stagedApart(root), foreign = ([path, hash]) => apart.has(path) || (!known.has(path) && (team.includes(path) || (!ported.has(path) && written[path] !== hash)));
   const own = ([path]) => known.has(path) || path === 'kit.lock' || ported.has(path) || (path !== REVIEW_FILE && Object.hasOwn(written, path) && !landed(root, path, written[path]));
   const files = [...changed].filter(own), paths = entries => entries.map(([path]) => path);
   return { files: paths(files), others: paths([...changed].filter(entry => !own(entry))), mixed: paths(files.filter(foreign)) };

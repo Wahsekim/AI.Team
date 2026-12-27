@@ -380,3 +380,20 @@ for (const [what, change] of Object.entries(TEAM_ENGINE)) test(`an engine copy w
   const again = f.up(next, '--commit'); assert.equal(again.code, 0, again.out)
   assert.equal(commits(f), 2); assert.match(again.out, /not part of the upgrade, left as they are: .*run-n-rounds\.js/); assert.equal(f.status().length, 1)
 })
+
+const stagedOnly = f => git(f.root, 'diff', '--cached', '--name-only').split('\n').filter(Boolean)
+const STAGED_ENGINE = {
+  'an executable bit': f => git(f.root, 'update-index', '--chmod=+x', ENGINE),
+  'a link': f => { const at = join(f.root, ENGINE), text = readFileSync(at); rmSync(at); symlinkSync(join(f.kit, ENGINE), at); git(f.root, 'add', ENGINE); rmSync(at); writeFileSync(at, text) },
+}
+for (const [what, stage] of Object.entries(STAGED_ENGINE)) test(`${what} the team only staged for the engine copy stops --commit and stays staged`, t => {
+  const f = deployed(t), next = merged(f.upstream, 103, { 'docs/new-note.md': 'note\n' }), made = f.up(next, '--commit'); assert.equal(made.code, 0, made.out)
+  stage(f)
+  stopped(f.up(next, '--commit'), 8, /run-n-rounds\.js holds a change of the team/); assert.equal(commits(f), 2); assert.deepEqual(stagedOnly(f), [ENGINE])
+})
+test('a change the team only staged for a file the pin wrote stops --commit and stays staged', t => {
+  const f = deployed(t), next = merged(f.upstream, 104, BOUNDARY)
+  stopped(f.up(next), 7, /the smoke is needed/); smoked(f, next)
+  const lock = f.read('kit.lock'); write(f.root, { 'kit.lock': `${lock}# a note of the team\n` }); git(f.root, 'add', 'kit.lock'); write(f.root, { 'kit.lock': lock })
+  stopped(f.up(next, '--commit'), 8, /kit\.lock holds a change of the team/); assert.equal(commits(f), 1); assert.deepEqual(stagedOnly(f), ['kit.lock'])
+})
