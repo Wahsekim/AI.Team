@@ -4,7 +4,7 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { TODO_FILE } from './todo.mjs'
-import { loadRecord, updateRecord, closeTodo, openItems, supersededSaid, waitingNote } from './todo-store.mjs'
+import { loadRecord, updateRecord, closeTodo, namesOutput, openItems, supersededSaid, waitingNote } from './todo-store.mjs'
 
 const TODO = /^todo\s+(\d+)\s*:\s*(.*)$/i
 // More typed text than this is not a closing message; the bound also keeps the patterns below fast on any input.
@@ -58,7 +58,7 @@ function apply(record, known, line, quote, now) {
   if (line.decision !== (found.kind === 'decision'))
     return not(line.decision ? `it is not a decision; send todo ${line.id}: done` : `it is a decision; send todo ${line.id}: accept, or todo ${line.id}: 1=yes 2=no`)
   // The owner's word does not replace the check of a result the to-do names.
-  if (found.steps?.some(step => step.expect)) return not(`a step names an expected output; check it, then run owner-todo.mjs done ${line.id}`)
+  if (namesOutput(found)) return not(`a step names an expected output; check it, then run owner-todo.mjs done ${line.id}`)
   try {
     const { record: next, closed, again, waiting } = closeTodo(record, line.id, line.decision ? { quote, accept: line.accept, answers: line.answers } : null, now)
     const outcomes = closed.outcomes ? `: ${closed.outcomes.map(outcome).join(', ')}` : ''

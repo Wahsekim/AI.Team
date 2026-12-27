@@ -1,5 +1,5 @@
-// The hand-backs of the helper session: what the owner settled with it, kept in the instance until the PM reads it
-// when the owner names it (agents/pm.md, "Helper Session"). `<id>.md` is not read yet, `<id>.read.md` is.
+// The hand-backs of the helper session: what the owner settled with it, kept in the instance until the PM reads it,
+// on the helper's message or at its next start (agents/pm.md, "Helper Session"). `<id>.md` is not read yet, `<id>.read.md` is.
 import { lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
@@ -49,7 +49,7 @@ export function readHandback(instance, id) {
   return text;
 }
 
-// The unread hand-backs, oldest first: [{ id, date, bytes }]. Their text is the owner's to name first, so none of it is read here.
+// The unread hand-backs, oldest first: [{ id, date, bytes }]. None of their text is read here: reading one marks it read.
 export function unreadHandbacks(instance) {
   if (!hasFolder(instance)) return [];
   return readdirSync(join(instance, HANDBACKS)).flatMap(name => UNREAD.exec(name)?.[1] ?? []).flatMap(id => {

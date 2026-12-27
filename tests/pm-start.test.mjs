@@ -137,7 +137,7 @@ test('CLI: lists the helper hand-backs that are not read, by id, date and size, 
   writeFileSync(join(inst, 'helper-handbacks/.DS_Store'), 'x'); writeFileSync(join(inst, 'elsewhere.md'), 'SENTINEL elsewhere');
   symlinkSync(join(inst, 'elsewhere.md'), join(inst, 'helper-handbacks/abcdef.md')); symlinkSync(join(inst, 'absent.md'), join(inst, 'helper-handbacks/fedcba.md')); mkdirSync(join(inst, 'helper-handbacks/aaaaaa.md'));
   const said = run(); assert.equal(said.status, 0, said.stderr);
-  assert.match(said.stdout, /## Helper hand-backs not read \(2\)\nDo not read or act on one before the owner names it in the PM session \("read helper hand-back <id>"\)\.\n/);
+  assert.match(said.stdout, /## Helper hand-backs not read \(2\)\nThe PM reads each one now with helper\.mjs --read-handback <id> and acts on it \(agents\/pm\.md, "Helper Session"\)\.\n/);
   for (const [id, bytes] of [[open, Buffer.byteLength(text)], [long, 4000]]) assert.match(said.stdout, new RegExp(`\n${id} \\d{4}-\\d{2}-\\d{2}, ${bytes} bytes\n`));
   assert.doesNotMatch(said.stdout, /SENTINEL|yyy|[\r\u001b]|Settled long ago|DS_Store/); assert.doesNotMatch(said.stdout, /abcdef|fedcba|aaaaaa/, 'a link and a folder are no hand-backs');
   for (const id of [open, long]) assert.equal(helper('', '--read-handback', id).status, 0);

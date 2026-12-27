@@ -79,6 +79,9 @@ function decide(record, found, close, now) {
   return { closed, added: [again], waiting }
 }
 
+// Whether closing the to-do takes a check of a result it names.
+export const namesOutput = item => Boolean(item.steps?.some(step => step.expect))
+
 // Closes to-do `id` -> { record, found, closed, again, waiting }; `found.doneAt` set means it was already closed and nothing changed.
 export function closeTodo(record, id, close, now) {
   const found = record.items.find(item => item.id === id)
