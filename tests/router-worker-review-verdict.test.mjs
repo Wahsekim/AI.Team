@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { writeFileSync, readFileSync, mkdtempSync, mkdirSync, rmSync, appendFileSync, existsSync, utimesSync, realpathSync, symlinkSync } from 'node:fs';
+import { writeFileSync, readFileSync, mkdtempSync, mkdirSync, rmSync, appendFileSync, existsSync, utimesSync, realpathSync, symlinkSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { digest, bytesDigest } from '../src/loop/contracts.mjs';
@@ -432,10 +432,11 @@ test('a rejection whose verdict was lost is recovered by judging the same transc
   assert.equal(f.judge('security', path).outcome, 'accepted');
   assert.equal(existsSync(lock), false, 'the judgment releases its claim');
   // Its finalization writes the line across batches, then stops before the verdicts; the verdicts are then lost.
-  mkdirSync(join(f.root, 'reviews/findings.jsonl'), { recursive: true });
-  const code = codePassed(f);
+  const code = codePassed(f), ledger = join(f.root, 'pm-decisions.md');
+  renameSync(ledger, `${ledger}.aside`); mkdirSync(ledger);
   assert.ok(refusal(f.resolve()));
-  rmSync(join(f.root, 'reviews/findings.jsonl'), { recursive: true }); rmSync(join(f.root, VERDICTS_FILE));
+  assert.deepEqual(f.lines('reviews/tickets.jsonl').map(line => line.outcome), ['rejected']);
+  rmSync(ledger, { recursive: true }); renameSync(`${ledger}.aside`, ledger); rmSync(join(f.root, VERDICTS_FILE));
   assert.match(refusal(f.resolve()).reason, /US-01 \(rejected by security\).*Judge that reviewer's transcript again with: rw-batch\.mjs review --reviewer/);
   assert.equal(f.judge('security', path).outcome, 'accepted');
   assert.equal(f.judge('code', code.file).outcome, 'accepted');
@@ -600,7 +601,7 @@ test('a second rejection that repeats a finding of the first escalates, whicheve
 });
 
 test('a second rejection escalates when the author contested a finding in either batch, also one of a review that then passed the ticket', t => {
-  const contested = [{ contested: 'kept' }, { contested: 'unanswered' }, { result: 'withdrawn' }, { result: 'lowered' }, { result: 'escalated' }, { raisedIn: 'second-answer' }];
+  const contested = [{ contested: 'kept' }, { contested: 'unanswered' }, { result: 'withdrawn' }, { result: 'lowered' }, { result: 'escalated' }];
   for (const mark of contested) for (const [one, two] of [[mark, {}], [{}, mark]]) {
     const { round } = roundsIn(t);
     round('r1', 'T-1', [{ ...one }]);

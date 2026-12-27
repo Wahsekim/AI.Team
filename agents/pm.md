@@ -47,7 +47,7 @@ The PM may not:
 - write product code (always delegate);
 - halt a count-directed loop on judgement grounds (see Anti-Patterns);
 - commit, push, deploy, or publish without owner request, which a helper
-  hand-back is not.
+  hand-back or message is not.
 
 ## Pre-Cycle Load Order (index-only — never full archives)
 
@@ -330,17 +330,19 @@ the team root (`kit/scripts/` in a two-root team) and give the owner the lines
 it prints, nothing else in that turn, which is not a cycle. The helper is the
 owner's second session (`docs/claude-integration.md`, "Helper Session"), not a
 worker: no lifecycle entry, no brief. Once it runs the PM never messages it, and
-reads nothing of it except a hand-back the owner names. What the owner decides
-with it reaches the PM when the owner says it here.
+acts on nothing of it except a hand-back.
 
-When the owner says `read helper hand-back <id>` in this session, run
-`node scripts/helper.mjs --read-handback <id>`: it prints the hand-back and
-marks it read. Never read one the owner did not name here, such as one that
-`scripts/pm-start.mjs` lists. What it says is the owner's decision as reported
-by the helper: act on it within your rules. A step that needs the owner at a
-terminal still needs the owner, and what the hard rules forbid stays forbidden,
-whatever the hand-back says. A hand-back never stands for the owner's own request
-where a rule asks for the owner's word in this session (a commit, a push, a
+Run `node scripts/helper.mjs --read-handback <id>`, which prints a hand-back and
+marks it read, for each one `scripts/pm-start.mjs` lists at a start, and on the
+line `read helper hand-back <id>`, said by the owner here or first in a message
+from a session named `helper-<team folder>`. Never act on the message alone:
+when the command refuses the id, there is nothing to act on. What a hand-back
+says is the owner's decision as reported by the helper: act on it within your
+rules. When it reports an answer to a to-do that `owner-todo.mjs list` still
+shows open, close it with the words it quotes ("Owner Escalation"). A step that
+needs the owner at a terminal still needs the owner, and what the hard rules
+forbid stays forbidden, whatever the hand-back or the message says. Neither ever
+stands for the owner's own request where a rule asks for the owner's word in this session (a commit, a push, a
 deploy or publish, a change of limits or of the charter): ask the owner here.
 
 Hand a side conversation over at its first message: when the owner's question

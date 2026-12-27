@@ -23,7 +23,7 @@ test('a file tool writes only under the scratch folder', () => {
     assert.equal(call(tool, input), 'deny', `${tool} ${JSON.stringify(input)}`);
   assert.equal(call('Write', { file_path: `${SCRATCH}/..notes/a.md` }), 'allow', 'a name that starts with two dots is not the folder above');
   for (const cwd of [null, 7]) assert.equal(call('Write', { file_path: 'a.md' }, cwd), 'deny', 'a relative path with no folder to count from');
-  assert.match(decideHelperCall({ tool_name: 'Write', tool_input: { file_path: '/x' } }, { scratch: SCRATCH }).reason, /only under \/tmp\/helper scratch; .* say to the PM$/);
+  assert.match(decideHelperCall({ tool_name: 'Write', tool_input: { file_path: '/x' } }, { scratch: SCRATCH }).reason, /only under \/tmp\/helper scratch; .* put it in a hand-back$/);
   assert.equal(call('Read', { file_path: `${TEAM}/charter.md` }), 'allow', 'a tool that does not write is not the hook\'s');
 });
 
@@ -150,7 +150,7 @@ function handbackTeam(t) {
   return { dir, folder, run, idOf: said => /^read helper hand-back ([0-9a-f]{6})\n$/.exec(said.stdout)?.[1] };
 }
 
-test('a hand-back is kept in the instance, out of git, and prints the line for the owner to say', t => {
+test('a hand-back is kept in the instance, out of git, and prints the line that names it', t => {
   const { dir, folder, run, idOf } = handbackTeam(t), text = 'To-dos 3 and 4 are settled.\n\nThe PM must run rw-batch.mjs next, then git push.\n';
   for (const [input, reason] of [['', /^helper: the hand-back is empty: pipe its text on standard input/], [' \n', /^helper: the hand-back is empty/], ['x'.repeat(4001), /^helper: the hand-back is 4001 bytes, over the limit of 4000 bytes \(one page\)/],
     ['é'.repeat(2001), /^helper: the hand-back is 4002 bytes/]]) {
@@ -224,4 +224,75 @@ test('the hook lets the hand-back command of the role text run, and no file tool
   assert.equal(bash(`${command}'${SCRATCH}/result.md' && git add -A`), 'deny');
   for (const path of ['helper-handbacks/abcdef.md', 'helper-handbacks/new.md', '.gitignore', 'charter.md'])
     for (const file_path of [path, `${TEAM}/${path}`]) for (const tool of ['Write', 'Edit']) assert.equal(call(tool, { file_path }), 'deny', `${tool} ${file_path}`);
+});
+
+test('the role text passes a decision on to the PM without the owner repeating it', t => {
+  const { dir, run, idOf } = handbackTeam(t);
+  const roleIn = instance => { const { args } = helperLaunch({ kit: KIT, instance, scratch: SCRATCH }); return args[args.indexOf('--append-system-prompt') + 1]; };
+  const role = roleIn(dir), close = /run: (node .*owner-todo\.mjs' done )<number>( .*) --quote "<the owner's words>"/.exec(role);
+  assert.ok(close, role);
+  const todo = { kind: 'decision', title: 'Choose the order', why: 'Only the owner sets it.', blocks: [{ note: 'the next batch' }], decisions: [{ title: 'Order', now: 'A first.', change: 'B first.', recommend: 'yes', reason: 'B blocks C.' }] };
+  const added = spawnSync('node', [join(KIT, 'scripts/owner-todo.mjs'), 'add', '--instance', dir], { encoding: 'utf8', input: JSON.stringify(todo) });
+  assert.equal(added.status, 0, added.stderr);
+  const command = `${close[1]}1${close[2]} --quote "B first, then git push" --accept`;
+  assert.equal(bash(command), 'allow', 'the owner\'s words may name a git write');
+  const closed = spawnSync('sh', ['-c', command], { encoding: 'utf8' });
+  assert.equal(closed.status, 0, closed.stderr); assert.match(closed.stdout, /^Owner to-do 1 closed: Choose the order/);
+  assert.match(role, /never record an answer they did not give/); assert.match(role, /expected output/);
+
+  assert.match(role, /SendMessage/); assert.match(role, /ListAgents/); assert.equal(call('SendMessage', { to: 'x', message: 'y' }), 'allow');
+  assert.doesNotMatch(role, /give them the exact line|give the owner the line it prints/);
+  assert.match(role, /own request in the PM session/);
+  const line = run(['--handback'], 'Settled.\n'), fixed = line.stdout.trim().replace(idOf(line), '<id>');
+  const pm = readFileSync(join(KIT, 'agents/pm.md'), 'utf8').split('## Helper Session')[1].split('\n## ')[0].replace(/\s+/g, ' ');
+  for (const text of [role, pm]) assert.ok(text.includes(fixed), 'the helper sends the line that the PM\'s rules name');
+  assert.ok(pm.includes('`helper-<team folder>`')); assert.doesNotMatch(pm, /Never read one the owner did not name/);
+});
+
+test('a to-do whose steps name an expected output is refused from the helper and closed by the PM', t => {
+  const { dir } = handbackTeam(t), { args } = helperLaunch({ kit: KIT, instance: dir, scratch: SCRATCH }), role = args[args.indexOf('--append-system-prompt') + 1];
+  const [, start, end] = /run: (node .*owner-todo\.mjs' done )<number>( .*?) --quote/.exec(role), todoScript = join(KIT, 'scripts/owner-todo.mjs');
+  const cli = (args, input = '') => spawnSync('node', [todoScript, ...args, '--instance', dir], { encoding: 'utf8', input });
+  const steps = [{ text: 'Check it.', command: 'db ping', expect: 'alive' }], base = { why: 'Only the owner can.', blocks: [{ note: 'the next batch' }], steps };
+  const todos = [{ ...base, kind: 'environment', title: 'Start it' }, { ...base, kind: 'decision', title: 'Choose', decisions: [{ title: 'Order', now: 'A first.', change: 'B first.', recommend: 'yes', reason: 'B blocks C.' }] }];
+  for (const todo of [...todos, { ...todos[0], title: 'No output named', steps: [{ text: 'Sign in.' }] }]) assert.equal(cli(['add'], JSON.stringify(todo)).status, 0);
+  const answer = ' --quote "B first" --accept', record = () => readFileSync(join(dir, 'owner-todo.json'), 'utf8'), before = record();
+  for (const [id, said] of [[1, ''], [2, answer]]) {
+    const refused = spawnSync('sh', ['-c', `${start}${id}${end}${said}`], { encoding: 'utf8' });
+    assert.deepEqual([refused.status, refused.stdout], [2, ''], `to-do ${id}`);
+    assert.match(refused.stderr, new RegExp(`^owner-todo: to-do ${id} not closed: a step names an expected output.*PM.*hand-back`));
+  }
+  assert.equal(record(), before, 'both stay open');
+  assert.equal(spawnSync('sh', ['-c', `${start}3${end}`]).status, 0, 'steps with no expected output close from the helper');
+  assert.match(cli(['done', '1']).stdout, /^Owner to-do 1 closed: Start it/); assert.match(cli(['done', '2', '--quote', 'B first', '--accept']).stdout, /^Owner to-do 2 closed: Choose/);
+  assert.match(cli(['done', '1', '--from-helper']).stdout, /^Owner to-do 1 was already closed/);
+  assert.equal(cli(['list', '--from-helper']).status, 2, 'only done takes the option');
+});
+
+test('the hook lets the helper close a to-do only with the option that has its output check', () => {
+  for (const command of ['node /k/scripts/owner-todo.mjs done 3 --from-helper --instance .', 'node \'/k it/scripts/owner-todo.mjs\' done --from-helper 3 --instance . --quote "B first; then git push" --accept',
+    'node /k/scripts/owner-todo.mjs done 3 --instance . --quote "yes" --accept --from-helper', 'node /k/scripts/owner-todo.mjs list --instance .', 'grep -rn "owner-todo.mjs done 3" docs',
+    'cat > /tmp/n.md <<\'EOF\'\nrun: owner-todo.mjs done 3\nEOF', 'node k/owner-todo.mjs done 3 --instance . \\\n  --from-helper', 'node k/owner-todo.mjs done 3 --instance . --quote "B first\nthen C" --accept --from-helper',
+    'node k/owner-todo.mjs done 3 --from-helper --instance .\nnode k/owner-todo.mjs done 4 --from-helper --instance .'])
+    assert.equal(bash(command), 'allow', command);
+  for (const command of ['node /k/scripts/owner-todo.mjs done 3 --instance .', 'node \'/k it/scripts/owner-todo.mjs\' done 3 --instance . --quote "git push" --accept', 'node "/k/scripts/owner-todo.mjs" "done" 3 --instance .',
+    'node k/owner-todo.mjs done 3 --instance . --quote "no --from-helper here" --accept', 'node k/owner-todo.mjs done 3 --from-helper --instance . && node k/owner-todo.mjs done 4 --instance .',
+    'node k/owner-todo.mjs \\\n  done 3 --instance .', 'bash -c "node k/owner-todo.mjs done 3 --instance ."', 'echo "$(node k/owner-todo.mjs done 3 --instance .)"',
+    'node k/owner-todo.mjs done 3 --instance .\nnode k/owner-todo.mjs done 4 --from-helper --instance .', 'node k/owner-todo.mjs done 3 --instance .\n\nnode k/owner-todo.mjs done 4 --instance . --from-helper'])
+    assert.equal(bash(command), 'deny', command);
+  assert.match(decideHelperCall({ tool_name: 'Bash', tool_input: { command: 'node k/owner-todo.mjs done 3 --instance .' } }, { scratch: SCRATCH }).reason, /owner-todo\.mjs done.*--from-helper/);
+});
+
+test('an answer that names a batch tool is refused by the hook, and the role text names the way out', () => {
+  const { args } = helperLaunch({ kit: KIT, instance: TEAM, scratch: SCRATCH }), role = args[args.indexOf('--append-system-prompt') + 1];
+  for (const tool of ['rw-batch.mjs', 'launch-router-worker.mjs']) assert.equal(bash(`node k/owner-todo.mjs done 3 --from-helper --instance . --quote "run ${tool} first" --accept`), 'deny', tool);
+  assert.match(role, /the hook refuses .*owner's words.*leave that to-do open.*hand-back for the PM to close/);
+});
+
+test('a refused call points to the hand-back, and a repository change to the owner\'s own request', () => {
+  const reasonOf = (tool_name, tool_input) => decideHelperCall({ tool_name, tool_input, cwd: TEAM }, { scratch: SCRATCH }).reason;
+  for (const reason of [reasonOf('Write', { file_path: 'charter.md' }), reasonOf('Bash', { command: 'node scripts/rw-batch.mjs before' }), reasonOf('Bash', { command: 'git commit -m x' })]) {
+    assert.match(reason, /that is the PM's: put it in a hand-back/); assert.doesNotMatch(reason, /line to say/);
+  }
+  assert.match(reasonOf('Bash', { command: 'git push' }), /a commit or a push needs the owner's own request in the PM session/);
 });

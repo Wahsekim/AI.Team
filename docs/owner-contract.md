@@ -47,9 +47,10 @@ the human side. Cross-linked from `charter.template.md` and `CLAUDE.md`.
 8. **Owner to-do.** Steps only you can run (a password, a login, a service
    that needs sudo) are listed in the dashboard's to-do panel with their
    commands in order. Run them, then send the line the page gives
-   (`todo <number>: done`) as a message of its own in the PM session; the
-   kit's hook or the PM then closes the to-do (`docs/dashboard.md`, "Owner
-   to-do"). An escalated
+   (`todo <number>: done`) as a message of its own in the PM session or
+   to the helper; the kit's hook or that session then closes the to-do, or the
+   PM closes it after checking the output when its steps name an expected one
+   (`docs/dashboard.md`, "Owner to-do"). An escalated
    ticket is listed there too, with the command that lifts its block; that
    to-do leaves the page once you have run it.
 

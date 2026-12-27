@@ -374,9 +374,10 @@ of its batch, and escalated: `{id: "ESC-<ticket>-exhausted-<latest run>", kind:
 `reviews/escalations.jsonl` and an `ESCALATED` ledger line, where `<ticket>` is
 the ticket's id in its latest run and `tickets` every id its runs were filed
 under. Until the owner runs `team-mode.mjs acknowledge <id>` the ticket is
-refused under each of those ids, and so is a ticket that depends on one of them
-(`TICKET_ESCALATED`); a new id that continues it or resumes its saved patch is
-refused with the same escalation (`TICKET_ATTEMPTS_EXHAUSTED`). The escalation
+refused under each of those ids, and so is a ticket that depends on one of
+them, a new id that resumes its saved patch, and a new id that names one of
+them in `continues`, directly or through other tickets (`TICKET_ESCALATED`). A
+link an id froze before the kit committed it is not followed. The escalation
 is written when the spent ticket is next filed, not when its third run ends. The
 escalation names no paths: a ticket that only shares a file goes on, unlike a
 review escalation. Once it is acknowledged the ticket may be filed again, with

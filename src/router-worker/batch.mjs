@@ -85,7 +85,7 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
     const unnamed = owed.find(entry => !entry.tickets.length);
     need(!unnamed, `Batch ${plain(unnamed?.id)} holds reviews an abort could not finalize (${unnamed?.reason}), and its archived records name no ticket: no batch opens until that cause is removed. Then run before again: it finalizes those reviews first`, 'REVIEW_NOT_FINALIZED');
     DRAFT_CHECKS.waiting({ instance, batch, archived, owed });
-    DRAFT_CHECKS.escalated({ instance, batch, archived });
+    DRAFT_CHECKS.escalated({ instance, batch, archived, records: archivedRecords });
     // Removals are judged against the archive, which a commit's record points to; a batch aborted before after is not archived.
     const lastFrozen = archivedRecords.map(({ record }) => record).filter(record => typeof record.openedAt === 'string').sort((a, b) => a.openedAt.localeCompare(b.openedAt)).at(-1)?.review;
     const review = DRAFT_CHECKS.reviewList({ instance });
