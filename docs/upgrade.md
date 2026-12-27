@@ -6,6 +6,21 @@ repository pinned by `kit.lock`. Run everything from the instance root.
 
 ## Steps
 
+One command runs steps 2 to 8 in order:
+
+```bash
+node kit/scripts/upgrade.mjs <reviewed-commit> --instance .
+```
+
+It checks step 1 and refuses while a batch or an engine run is open. It stops
+at the first step that needs someone, says what to do next and prints the
+command to run again. A run after a stop skips what is done. It ends with the
+`git add` and `git commit` commands of step 8. With `--commit` it makes that
+commit, of only what the upgrade wrote and the files the ticked entries name.
+It never pushes. The output of each script it runs is kept in
+`.rw-chain/upgrade/<n>/`, which Git ignores. Exit 0 is done or nothing left, 2
+is stopped or refused, 1 is usage. The steps below say what it runs.
+
 1. Close the current cycle. Do not upgrade during an engine run.
 2. Check the starting point: `kit/scripts/validate-team.sh --mode deployment .`
    must report no `kit-clean`, `kit-pin` or `kit-shadow` FAIL.
@@ -157,6 +172,7 @@ repository pinned by `kit.lock`. Run everything from the instance root.
 | `settle METER.json` of a batch given up with `abort` after `after` passed and before any review verdict (live Router/Worker team) | Changes with the kit; no file to edit. `settle METER.json --run <run id>` now settles such a batch, one archived before the upgrade included, where it refused because the verdicts were missing. A batch already marked with `settle --not-metered` stays as it is: a batch is settled once, and its meter is refused as already settled |
 | An `AMBER` in a count-directed run (live Router/Worker team) | Changes with the kit; no file to edit. The PM gives `close` and `finish` `--pass-amber` in a count-directed run: an `AMBER` then does not stop them, except on a ticket with a rule not checked or with no text of the concern on record. Each concern passed so is kept in `reviews/amber-concerns.jsonl` and named by `finish`, `settle` and the dashboard until the PM records `amber-decide`. Without the flag nothing changes, and an `AMBER` of an earlier batch is not listed |
 | The Coach's brief (live Router/Worker team) | Changes with the kit; no file to edit. The coaching step of `upkeep.next` now also asks for the output of `node kit/scripts/finding.mjs list --unadopted --instance .` in the Coach's brief: the findings no change was adopted against, the newest first, 20 at most, one line each. The Coach had no finding id to name in its `ADOPTED` lines before, so the PM matched them by hand at the close. A step sealed by an earlier kit keeps its text. |
+| One command for the upgrade | `node kit/scripts/upgrade.mjs <reviewed-commit> --instance .` runs steps 2 to 8 of "Steps". No file to edit, and the steps by hand still work. The first upgrade to a kit that has the command is made by hand |
 
 A Router/Worker team: a batch delivers each worker its role file and the files
 that role defers to, and not `profiles/stack.md`, `profiles/project.md`,
