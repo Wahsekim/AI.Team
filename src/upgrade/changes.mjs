@@ -22,11 +22,12 @@ function hashOf(root, path) {
   return digest(entry.isSymbolicLink() ? `link ${readlinkSync(at)}` : readFileSync(at), entry.mode);
 }
 
-// The uncommitted paths of the instance, relative to it, each with the two letters git status gives it.
+// The uncommitted paths of the instance, relative to it, each with the two letters git status gives it. An untracked
+// repository, as kit/ is once its removal is staged, comes with a closing slash, which is dropped.
 function statusOf(root) {
   const prefix = git(root, 'rev-parse', '--show-prefix')?.trim(), listed = git(root, 'status', '--porcelain', '-z', '--untracked-files=all', '--no-renames', '--ignore-submodules=none', '--', '.');
   if (prefix === undefined || listed === null) throw Error('git status failed in the instance');
-  return listed.split('\0').filter(Boolean).map(record => [record.slice(3 + prefix.length), record.slice(0, 2)]);
+  return listed.split('\0').filter(Boolean).map(record => [record.slice(3 + prefix.length).replace(/\/$/, ''), record.slice(0, 2)]);
 }
 // The uncommitted paths of the instance, relative to it, each with a hash of what it holds.
 export const uncommitted = root => new Map(statusOf(root).map(([path]) => [path, hashOf(root, path)]));
