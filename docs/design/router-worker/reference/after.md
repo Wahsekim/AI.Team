@@ -412,7 +412,7 @@ concern the flag passed is one sealed line (`stage: "amber-concern"`, `runId`,
 `reviews/amber-concerns.jsonl`, written before `resolve` and once per batch,
 reviewer and ticket. `finding` holds the LOW concerns of the ticket when the
 reviewer gave no finding text. An `AMBER` beside a HIGH is recorded once you
-passed the HIGH with `--past`. An `AMBER` whose own stop you passed so is not
+passed the HIGH with `--past`, unless it has a rule not checked or no text. An `AMBER` whose own stop you passed so is not
 recorded. The end of the summary, `settle`'s `upkeep.next` and the
 dashboard name the open ones until you decide:
 
