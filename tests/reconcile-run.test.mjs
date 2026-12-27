@@ -97,6 +97,100 @@ test('second run: fully idempotent, nothing duplicated', async () => {
   })
 })
 
+const LATER = '# Lifecycle\n\nNext NNN to assign: 012\n\n## [011] later — done\n'
+const ARCHIVED = `${RESULT.mainSessionTodo.lifecycleEntries.join('\n')}\n`
+// The run reconciled, then its block moved from the log to an archive.
+async function afterRotation(root, resultPath, archived = { 'lifecycle-n000001_000010.md': ARCHIVED }) {
+  await runTool(resultPath, root)
+  await mkdir(join(root, 'agents', 'archive'), { recursive: true })
+  for (const [name, text] of Object.entries(archived)) await writeFile(join(root, 'agents', 'archive', name), text)
+  await writeFile(join(root, 'agents', 'lifecycle.md'), LATER)
+}
+const logsOf = async root => Promise.all([join('agents', 'lifecycle.md'), join('messages', '2026-07-16.md')].map(path => readFile(join(root, path), 'utf8')))
+
+test('identical replay after a rotation succeeds and writes nothing', async () => {
+  await withDeployment(async (root, resultPath) => {
+    await afterRotation(root, resultPath)
+    const before = await logsOf(root), { code, out } = await runTool(resultPath, root)
+    assert.equal(code, 0, out)
+    assert.match(out, /ALREADY-RECONCILED/)
+    assert.deepEqual(await logsOf(root), before)
+  })
+})
+
+test('an archived block is held to the conditions of a live one: truncated, diverging or duplicate fails closed', async () => {
+  const cases = [[{ 'lifecycle-1.md': ARCHIVED.split('\n').slice(0, 2).join('\n') + '\n' }, /TRUNCATED/], [{ 'lifecycle-1.md': ARCHIVED.replace('T-1', 'T-9') }, /DIVERGES/], [{ 'lifecycle-1.md': ARCHIVED, 'lifecycle-2.md': ARCHIVED }, /2 BATCH blocks/]]
+  for (const [archived, why] of cases) await withDeployment(async (root, resultPath) => {
+    await afterRotation(root, resultPath, archived)
+    const before = await logsOf(root), { code, out } = await runTool(resultPath, root)
+    assert.equal(code, 1, out)
+    assert.match(out, why)
+    assert.match(out, /agents\/archive/)
+    assert.deepEqual(await logsOf(root), before)
+  })
+})
+
+test('two blocks of one run that differ refuse the replay in one log, and still when a rotation has parted them', async () => {
+  const other = ARCHIVED.replace('[002]', '[009]').replace('[003]', '[010]')
+  const places = [['one log', `${LATER}\n${ARCHIVED}\n${other}`, {}, /agents\/lifecycle\.md carries 2 BATCH blocks/],
+    ['the replayed block live', `${LATER}\n${ARCHIVED}`, { 'lifecycle-1.md': other }, /agents\/lifecycle\.md and agents\/archive\/lifecycle-\*\.md carr\S+ 2 BATCH blocks/],
+    ['the replayed block archived', `${LATER}\n${other}`, { 'lifecycle-1.md': ARCHIVED }, /agents\/lifecycle\.md and agents\/archive\/lifecycle-\*\.md carr\S+ 2 BATCH blocks/]]
+  for (const [name, live, archived, why] of places) await withDeployment(async (root, resultPath) => {
+    await afterRotation(root, resultPath, archived)
+    await writeFile(join(root, 'agents', 'lifecycle.md'), live)
+    const before = await logsOf(root), { code, out } = await runTool(resultPath, root)
+    assert.equal(code, 1, `${name}: ${out}`)
+    assert.match(out, why, name); assert.match(out, /uniqueness violation/, name)
+    assert.deepEqual(await logsOf(root), before, name)
+  })
+})
+
+test('a rotation cut off after its archive was written leaves the replay the answer of the log before it', async () => {
+  await withDeployment(async (root, resultPath) => {
+    await runWithMonitoring(resultPath, root, ATTESTATION)
+    const live = await readFile(join(root, 'agents', 'lifecycle.md'), 'utf8'), before = await logsOf(root), unrotated = await runWithMonitoring(resultPath, root, ATTESTATION)
+    assert.equal(unrotated.code, 0, unrotated.out)
+    await mkdir(join(root, 'agents', 'archive'), { recursive: true })
+    await writeFile(join(root, 'agents', 'archive', 'lifecycle-n000002_000003.md'), live.slice(live.indexOf('### BATCH')))
+    assert.deepEqual(await runWithMonitoring(resultPath, root, ATTESTATION), unrotated)
+    assert.deepEqual(await logsOf(root), before)
+  })
+})
+
+test('monitoring: attestations of one run that differ refuse the replay when a rotation has parted them', async () => {
+  await withDeployment(async (root, resultPath) => {
+    await runWithMonitoring(resultPath, root, ATTESTATION)
+    const line = (await readFile(join(root, 'agents', 'lifecycle.md'), 'utf8')).split('\n').find(l => l.startsWith('- Monitoring attestation '))
+    await mkdir(join(root, 'agents', 'archive'), { recursive: true })
+    await writeFile(join(root, 'agents', 'archive', 'lifecycle-1.md'), `${line.replace('coverage=', 'coverage=un')}\n`)
+    const before = await logsOf(root), { code, out } = await runWithMonitoring(resultPath, root, ATTESTATION)
+    assert.equal(code, 1, out)
+    assert.match(out, /2 monitoring attestation lines/)
+    assert.deepEqual(await logsOf(root), before)
+  })
+})
+
+test('two identical records of one run refuse the replay in one log, and still when a finished rotation has parted them', async () => {
+  await withDeployment(async (root, resultPath) => {
+    await runWithMonitoring(resultPath, root, ATTESTATION)
+    const line = `${(await readFile(join(root, 'agents', 'lifecycle.md'), 'utf8')).split('\n').find(l => l.startsWith('- Monitoring attestation '))}\n`
+    const older = `## [001] earlier — done\n${ARCHIVED}${line}`
+    const places = [['attestations, one log', `${LATER}${ARCHIVED}${line}${line}`, '', /carries 2 monitoring attestation lines/],
+      ['attestations, parted', `${LATER}${line}`, older, /carries 2 monitoring attestation lines/],
+      ['blocks, one log', `${LATER}${ARCHIVED}\n${ARCHIVED}`, '', /2 BATCH blocks/],
+      ['blocks, parted', `${LATER}${ARCHIVED}`, older, /2 BATCH blocks/]]
+    const wrong = []
+    for (const [name, live, archived, why] of places) {
+      await afterRotation(root, resultPath, { 'lifecycle-n000001_000003.md': archived })
+      await writeFile(join(root, 'agents', 'lifecycle.md'), live)
+      const before = await logsOf(root), { code, out } = await runWithMonitoring(resultPath, root, ATTESTATION)
+      if (code !== 1 || !why.test(out)) wrong.push(`${name}: exit ${code}, ${out.match(/RESULT: \S+/)?.[0] ?? out}`)
+      assert.deepEqual(await logsOf(root), before, name)
+    }
+    assert.deepEqual(wrong, [])
+  })
+})
+
 test('N-09: partial earlier write (lifecycle only) is detected and repaired, not masked', async () => {
   await withDeployment(async (root, resultPath) => {
     // Simulate: a previous manual paste reached lifecycle, then crashed before messages.
@@ -464,6 +558,18 @@ test('monitoring: attestation is appended as one line, idempotent on replay, and
     assert.match(again.out, /SKIP - monitoring: .* already recorded/)
     assert.match(again.out, /ALREADY-RECONCILED/)
     assert.equal((await readFile(join(root, 'agents', 'lifecycle.md'), 'utf8')), lifecycle, 'replay must not change the ledger')
+  })
+})
+
+test('monitoring: an attestation that moved to an archive with its block is not written again', async () => {
+  await withDeployment(async (root, resultPath) => {
+    await runWithMonitoring(resultPath, root, ATTESTATION)
+    const line = (await readFile(join(root, 'agents', 'lifecycle.md'), 'utf8')).split('\n').find(l => l.startsWith('- Monitoring attestation '))
+    await afterRotation(root, resultPath, { 'lifecycle-n000001_000010.md': `${ARCHIVED}${line}\n` })
+    const before = await logsOf(root), { code, out } = await runWithMonitoring(resultPath, root, ATTESTATION)
+    assert.equal(code, 0, out)
+    assert.match(out, /ALREADY-RECONCILED/)
+    assert.deepEqual(await logsOf(root), before)
   })
 })
 

@@ -15,8 +15,10 @@ import { USAGE_COUNTS } from './external-call-shapes.mjs';
 const FIELDS = ['Ticket', 'Spawned by', 'Brief', 'Method', 'Review', 'Model', 'Reasoning', 'Estimated tokens', 'Sub-decision count', 'Status', 'Completed',
   'Tokens', 'Lessons', 'Variance', 'PM overhead', 'Outcome', 'Progress', 'Handoffs', 'Adoptions', 'Retry-of', 'Diverged-from', 'Round-trip', 'Notes'];
 const CLOSE_FIELDS = ['Completed', 'Tokens', 'Variance', 'PM overhead', 'Outcome', 'Progress', 'Handoffs', 'Adoptions'];
-const OPEN_STATUSES = ['spawned', 'running'], CLOSE_STATUSES = ['completed', 'failed', 'aborted'], PROGRESS = ['yes', 'no'];
-const FIELD = new RegExp(`^- (${FIELDS.join('|')}):(?: |$)`), HEADER = /^## \[(\d+)\] /;
+export const OPEN_STATUSES = ['spawned', 'running'];
+const CLOSE_STATUSES = ['completed', 'failed', 'aborted'], PROGRESS = ['yes', 'no'];
+const FIELD = new RegExp(`^- (${FIELDS.join('|')}):(?: |$)`);
+export const HEADER = /^## \[(\d+)\] /;
 
 const refused = reason => ({ errors: [{ code: 'LIFECYCLE_REFUSED', field: 'lifecycle', reason }] });
 const NNN = n => String(n).padStart(3, '0');
@@ -34,7 +36,7 @@ const entriesOf = (lines, n) => lines.flatMap((line, start) => {
   let end = start; while (end + 1 < lines.length && (FIELD.test(lines[end + 1]) || /^\s+\S/.test(lines[end + 1]))) end++;
   return [{ start, end }];
 });
-const fieldOf = (lines, { start, end }, name) => lines.slice(start + 1, end + 1).find(line => line.startsWith(`- ${name}:`))?.slice(name.length + 3).trim();
+export const fieldOf = (lines, { start, end }, name) => lines.slice(start + 1, end + 1).find(line => line.startsWith(`- ${name}:`))?.slice(name.length + 3).trim();
 // Why the first text value that is not one line is refused, or undefined.
 const unfit = values => { const bad = Object.entries(values).find(([, value]) => value !== undefined && !oneLine(value));
   return bad && `${bad[0]} must be one line of at most 200 characters, without control characters${given(bad[1])}`; };
@@ -141,7 +143,7 @@ export function closeEntry({ instanceRoot, entry, status, tokens, outcome, progr
 
 // "none" keeps the call out of the variance scan (agents/pm.md step 10): its usage is in the provider's unit (ADR 0012, decision 23).
 export const NOT_KIT_TOKENS = 'none (external call)';
-const isOpen = text => OPEN_STATUSES.includes(/^- Status: (\w+)/m.exec(text)?.[1]);
+export const isOpen = text => OPEN_STATUSES.includes(/^- Status: (\w+)/m.exec(text)?.[1]);
 function externalOutcome({ outcome, tickets, refusals }) {
   if (outcome !== 'accepted') return `external report refused (${[...new Set(refusals.map(item => item.code))].join(', ')})`;
   const passed = tickets.filter(item => item.verdict === 'passed').length;
