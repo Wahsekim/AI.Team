@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { git, gitRun } from '../router-worker/lease.mjs';
 
@@ -65,7 +65,11 @@ function landed(root, path, hash) {
   const held = git(root, 'show', `HEAD:./${path}`), entry = lstatSync(join(root, path), { throwIfNoEntry: false });
   return held !== null && digest(held, entry?.mode ?? 0o644) === hash;
 }
-const isKitEngine = root => existsSync(join(root, ENGINE)) && readFileSync(join(root, ENGINE)).equals(readFileSync(join(root, 'kit', ENGINE)));
+// A link to the kit's file, or another mode, is a change of the team even with the kit's text.
+function isKitEngine(root) {
+  const [own, kits] = [root, join(root, 'kit')].map(dir => lstatSync(join(dir, ENGINE), { throwIfNoEntry: false }));
+  return Boolean(own?.isFile() && kits?.isFile()) && (own.mode & 0o111) === (kits.mode & 0o111) && readFileSync(join(root, ENGINE)).equals(readFileSync(join(root, 'kit', ENGINE)));
+}
 
 // `mixed`: files the commit would take that hold a change of the team.
 export function toCommit(root, to) {

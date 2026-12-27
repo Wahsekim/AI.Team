@@ -2,7 +2,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -371,4 +371,12 @@ test('an engine copy the team edited after the upgrade stops the run and is not 
   const f = deployed(t), next = merged(f.upstream, 101, { 'docs/new-note.md': 'note\n' }), made = f.up(next, '--commit'); assert.equal(made.code, 0, made.out)
   appendFileSync(join(f.root, ENGINE), '\n// An edit of the team.\n')
   stopped(f.up(next, '--commit'), 4, /engine copy was edited/); assert.equal(commits(f), 2)
+})
+
+const TEAM_ENGINE = { 'a link to the kit\'s own': f => { rmSync(join(f.root, ENGINE)); symlinkSync(join(f.kit, ENGINE), join(f.root, ENGINE)) }, 'made executable': f => chmodSync(join(f.root, ENGINE), 0o755) }
+for (const [what, change] of Object.entries(TEAM_ENGINE)) test(`an engine copy with the kit's text that the team left as ${what} is listed and not committed`, t => {
+  const f = deployed(t), next = merged(f.upstream, 102, { 'docs/new-note.md': 'note\n' }), made = f.up(next, '--commit'); assert.equal(made.code, 0, made.out)
+  change(f)
+  const again = f.up(next, '--commit'); assert.equal(again.code, 0, again.out)
+  assert.equal(commits(f), 2); assert.match(again.out, /not part of the upgrade, left as they are: .*run-n-rounds\.js/); assert.equal(f.status().length, 1)
 })
