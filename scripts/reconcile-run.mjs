@@ -30,6 +30,7 @@ import { attestationLine, attestationsIn, attestationConflict } from '../src/loo
 import { underLedger } from '../src/router-worker/ledger-lock.mjs'
 import { Refusal } from '../src/router-worker/batch-record.mjs'
 import { lifecycleTexts } from '../src/router-worker/dispatch-reading.mjs'
+import { linesOf, standsIn } from '../src/rotate/plan.mjs'
 
 const die = msg => { console.error(`FAIL - ${msg}`); process.exit(1) }
 
@@ -203,10 +204,10 @@ const sameLines = (a, b) => a.length === b.length && a.every((l, i) => l === b[i
 const LIVE = 'agents/lifecycle.md', ARCHIVES = 'agents/archive/lifecycle-*.md'
 // What `find` finds in the live log (the first text) and its archives, and where.
 function foundIn([liveText, ...archiveTexts], find, same) {
-  const live = find(liveText), archived = archiveTexts.flatMap(find)
-  // A rotation cut off after its archive was written leaves one record in both places.
-  if (live.length === 1 && archived.length === 1 && same(live[0], archived[0])) return { found: live, place: LIVE }
-  return { found: [...live, ...archived], place: !archived.length ? LIVE : live.length ? `${LIVE} and ${ARCHIVES}` : ARCHIVES }
+  const live = find(liveText), archived = archiveTexts.flatMap(text => find(text).map(record => ({ record, text })))
+  // Only a rotation cut off after its archive was written leaves one record in both places: the log still holds every line of that archive.
+  if (live.length === 1 && archived.length === 1 && same(live[0], archived[0].record) && standsIn(linesOf(liveText), 0, linesOf(archived[0].text))) return { found: live, place: LIVE }
+  return { found: [...live, ...archived.map(({ record }) => record)], place: !archived.length ? LIVE : live.length ? `${LIVE} and ${ARCHIVES}` : ARCHIVES }
 }
 
 // Concurrency lock (R-06/F-06): two concurrent writers would each read->

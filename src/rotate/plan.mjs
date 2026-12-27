@@ -15,7 +15,7 @@ const PREFIX = { lifecycle: 'lifecycle-', decisions: 'pm-decisions-archive-', me
 export const linesOf = text => text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
 const sizeOf = text => ({ bytes: Buffer.byteLength(text), lines: linesOf(text).length });
 
-function standsIn(lines, from, wanted) {
+export function standsIn(lines, from, wanted) {
   let next = 0;
   for (let at = from; at < lines.length && next < wanted.length; at++) if (lines[at] === wanted[next]) next++;
   return wanted.length > 0 && next === wanted.length;

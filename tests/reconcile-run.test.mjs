@@ -170,6 +170,27 @@ test('monitoring: attestations of one run that differ refuse the replay when a r
   })
 })
 
+test('two identical records of one run refuse the replay in one log, and still when a finished rotation has parted them', async () => {
+  await withDeployment(async (root, resultPath) => {
+    await runWithMonitoring(resultPath, root, ATTESTATION)
+    const line = `${(await readFile(join(root, 'agents', 'lifecycle.md'), 'utf8')).split('\n').find(l => l.startsWith('- Monitoring attestation '))}\n`
+    const older = `## [001] earlier — done\n${ARCHIVED}${line}`
+    const places = [['attestations, one log', `${LATER}${ARCHIVED}${line}${line}`, '', /carries 2 monitoring attestation lines/],
+      ['attestations, parted', `${LATER}${line}`, older, /carries 2 monitoring attestation lines/],
+      ['blocks, one log', `${LATER}${ARCHIVED}\n${ARCHIVED}`, '', /2 BATCH blocks/],
+      ['blocks, parted', `${LATER}${ARCHIVED}`, older, /2 BATCH blocks/]]
+    const wrong = []
+    for (const [name, live, archived, why] of places) {
+      await afterRotation(root, resultPath, { 'lifecycle-n000001_000003.md': archived })
+      await writeFile(join(root, 'agents', 'lifecycle.md'), live)
+      const before = await logsOf(root), { code, out } = await runWithMonitoring(resultPath, root, ATTESTATION)
+      if (code !== 1 || !why.test(out)) wrong.push(`${name}: exit ${code}, ${out.match(/RESULT: \S+/)?.[0] ?? out}`)
+      assert.deepEqual(await logsOf(root), before, name)
+    }
+    assert.deepEqual(wrong, [])
+  })
+})
+
 test('N-09: partial earlier write (lifecycle only) is detected and repaired, not masked', async () => {
   await withDeployment(async (root, resultPath) => {
     // Simulate: a previous manual paste reached lifecycle, then crashed before messages.
