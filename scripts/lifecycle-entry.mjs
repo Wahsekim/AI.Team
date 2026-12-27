@@ -7,6 +7,7 @@
 //      [--handoff "<role> needs <thing> for <ticket>" ...] [--pm-overhead <tokens>] [--notes "<text>"]
 //      [--adoption '{"finding":"F-001","change":"<what, where>","signal":"<signal id>"}' ... | --no-adoption "<reason>"]
 //   Fills the close fields of that entry only, still spawned or running, with the variance from its estimate. The header is not touched.
+//   The entry of an internal reviewer's call in a batch is closed by rw-batch.mjs finish --review; when that could not, it prints this command.
 //   A Coach entry needs --adoption or --no-adoption; the kit writes each adoption to findings.json (docs/findings.md).
 // external --instance <root> --review "<run id> <reviewer> attempt <n>"
 //   For a call the external reviewer answered: writes its entry opened and closed, from the records of the batch, open or archived, or closes

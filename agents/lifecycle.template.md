@@ -56,7 +56,7 @@ line prints. `scripts/validate-team.sh` (check 14) matches the archived batch
 verdicts (`batches/<runId>/reviews.json`) and the lines of `reviews/*.jsonl`
 that had a brief, judged on or after this date (UTC), against those lines here and
 in `agents/archive/lifecycle-*.md`, and WARNs on each call with no entry. It
-never writes one. The kit itself writes the entry of a call the external
+never writes one. `rw-batch.mjs finish --review` closes the one you opened for an internal reviewer. The kit itself writes the entry of a call the external
 reviewer answered, named `(codex)`: opened and closed at once, `Tokens:` and
 `Variance:` `none (external call)`, the usage in `codex-tokens` under `Notes:`.
 Do not open one by hand. When it is missing:

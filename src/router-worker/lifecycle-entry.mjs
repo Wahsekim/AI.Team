@@ -150,6 +150,12 @@ function externalOutcome({ outcome, tickets, refusals }) {
   return `external first answer accepted: ${passed} passed, ${tickets.length - passed} rejected`;
 }
 const numberOf = entry => /^\d+/.exec(entry.text)[0];
+const entriesOfCall = (instance, { runId, reviewer, attempt }) => linkedEntries(instance).filter(entry => entry.id === runId && entry.reviewer === reviewer && entry.attempt === attempt);
+// The numbers of the open entries of a reviewer call; none once one of its entries is closed.
+export function openEntriesOf(instance, call) {
+  const linked = entriesOfCall(instance, call);
+  return linked.every(entry => isOpen(entry.text)) ? linked.map(numberOf) : [];
+}
 const SUPERSEDED = 'superseded by entry';
 // The entry of a call the external reviewer answered, from the kit's records of it: closed when the PM opened one, left as it is
 // when it is closed, else appended opened and closed. An open duplicate is closed as superseded. One write, so that no stop leaves half of it.
@@ -157,7 +163,7 @@ export function writeExternalEntry({ instanceRoot, review }) {
   let answer; try { answer = externalAnswerOf(instanceRoot, review); } catch (error) { return refused(`The records of ${plain(review)} cannot be read: ${plain(error?.message ?? error)}. Nothing was written`); }
   if (!answer) return refused(`There is no external answer on record for ${plain(review)}: --review is "<run id> <reviewer> attempt <n>", as its pm-decisions.md line names it. The entry of an internal reviewer's call is opened with open. Nothing was written`);
   const { verdict, usage, startedAt } = answer, { runId, reviewer, attempt } = verdict, call = `${runId} ${reviewer} attempt ${attempt}`;
-  const linked = linkedEntries(instanceRoot).filter(entry => entry.id === runId && entry.reviewer === reviewer && entry.attempt === attempt), closed = linked.filter(entry => !isOpen(entry.text));
+  const linked = entriesOfCall(instanceRoot, verdict), closed = linked.filter(entry => !isOpen(entry.text));
   const open = linked.filter(entry => isOpen(entry.text) && (entry.path === LIFECYCLE || !closed.length));
   const kept = closed.find(entry => !entry.text.includes(`\n- Outcome: ${SUPERSEDED} [`)) ?? closed[0] ?? open.at(-1);
   const status = verdict.outcome === 'accepted' ? 'completed' : 'failed';
