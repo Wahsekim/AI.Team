@@ -1,16 +1,16 @@
 // abort on a batch no after closed: it never drops which ticket the work in the product tree belongs to.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileSync, readFileSync, existsSync, mkdirSync, rmSync, renameSync, copyFileSync, readdirSync } from 'node:fs';
+import { writeFileSync, readFileSync, existsSync, mkdirSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { BATCH_FILE, AFTER_FILE, LAUNCH_FILE } from '../src/router-worker/batch-files.mjs';
+import { BATCH_FILE, AFTER_FILE, LAUNCH_FILE, PROGRESS_FILE } from '../src/router-worker/batch-files.mjs';
+import { digest } from '../src/loop/contracts.mjs';
 import { abortBatch } from '../src/router-worker/batch-abort.mjs';
 import { markNotMetered } from '../src/router-worker/batch-settle.mjs';
 import { readLease } from '../src/router-worker/lease.mjs';
 import { git } from './fixtures/router-worker/standing-team.mjs';
-import { ticket, live, changed, runBatch, batchOf, codePassed, reportOf, failing, transcriptOf } from './fixtures/router-worker/review.mjs';
-import { SECRET } from './fixtures/router-worker/dialogue.mjs';
+import { ticket, live, changed, runBatch, batchOf, codePassed } from './fixtures/router-worker/review.mjs';
 
 const REASON = 'the engine stopped and gave no return';
 const cli = (f, ...args) => {
@@ -42,76 +42,42 @@ test('abort refuses a batch no after closed while a ticket\'s work is in the pro
   assert.deepEqual(stateOf(f), before);
 });
 
-test('abort --not-closed saves each ticket\'s work as a patch before takes as a resume, leaves the paths of no ticket, and ends the batch with its reason in the ledger', async t => {
-  const f = live(t);
-  const open = await opened(f, [ticket('T-1', ['src/app.js', 'src/a.js']), ticket('T-2', ['src/app.js', 'src/b.js'], { dependsOn: ['T-1'], sharedPaths: ['src/app.js'] }), ticket('T-3', ['src/c.js'])],
-    { 'src/app.js': 'export const x = 2;\n', 'src/a.js': '// a\n', 'src/b.js': '// b\n', 'notes.txt': 'scratch\n' });
-  const at = id => `left/${open.runId}/${id}.patch`, done = notClosed(f);
-  assert.equal(done.status, 0, done.reason);
-  assert.deepEqual(done.out.tickets, [{ ticket: 'T-1', state: 'patch', patch: at('T-1'), resume: at('T-1') }, { ticket: 'T-2', state: 'patch', patch: at('T-2'), resume: at('T-2') }]);
-  assert.deepEqual(done.out.shared, [{ path: 'src/app.js', owner: 'T-1', follower: 'T-2' }]); assert.deepEqual(done.out.outside, ['notes.txt']);
-  assert.match(done.out.next, new RegExp(`T-1 "resume": "${at('T-1')}", T-2 "resume": "${at('T-2')}"`)); assert.match(done.out.next, /src\/app\.js.*T-1.*in the patch of T-2/); assert.match(done.out.next, /no ticket's work.*notes\.txt/);
-  assert.match(f.read(at('T-2')), /src\/app\.js/); assert.doesNotMatch(f.read(at('T-1')), /src\/app\.js/);
-  assert.deepEqual(changed(f), ['notes.txt']); over(f); assert.equal(existsSync(join(f.root, 'batches', open.runId)), false);
-  assert.match(f.ledger(), new RegExp(`BATCH ${open.runId} ABORTED by rw-batch\\.mjs abort.*${REASON}.*T-1 ${at('T-1')}, T-2 ${at('T-2')}`));
-
-  rmSync(join(f.product, 'notes.txt'));
-  const next = await opened(f, [ticket('T-1', ['src/a.js'], { resume: at('T-1') }), ticket('T-2', ['src/app.js', 'src/b.js'], { resume: at('T-2') })]);
-  assert.deepEqual(next.tickets.map(entry => entry.resume.patch), [at('T-1'), at('T-2')]);
-  assert.deepEqual([text(f, 'src/app.js'), text(f, 'src/a.js'), text(f, 'src/b.js')], ['export const x = 2;\n', '// a\n', '// b\n']);
+test('abort --not-closed ends the batch as abort did, saves nothing, and names each ticket\'s changed paths in the output and the reason in the ledger', async t => {
+  const f = live(t), many = [1, 2, 3, 4, 5].map(n => `src/list/${n}.js`);
+  const open = await opened(f, [ticket('T-1', ['src/app.js']), ticket('T-2', ['src/list/**'], { expectedPaths: [many[0]] }), ticket('T-3', ['src/other.js'])],
+    { 'src/app.js': 'export const x = 2;\n', ...Object.fromEntries(many.map(path => [path, '// new\n'])), 'notes.txt': 'scratch\n' });
+  const tree = changed(f), done = notClosed(f);
+  assert.equal(done.status, 0, done.reason); assert.equal(done.out.stage, 'batch-aborted'); assert.equal(done.out.lockReleased, true);
+  assert.match(done.out.next, /saved nothing and did not touch the product work tree.*T-1 \(src\/app\.js\), T-2 \(src\/list\/1\.js, src\/list\/2\.js, src\/list\/3\.js and 2 more\)\. Save the work of each ticket by hand/);
+  assert.doesNotMatch(done.out.next, /T-3|notes\.txt/);
+  assert.deepEqual(changed(f), tree); assert.equal(text(f, 'src/app.js'), 'export const x = 2;\n'); over(f);
+  assert.equal(existsSync(join(f.root, 'left')), false); assert.equal(existsSync(join(f.root, 'batches', open.runId)), false);
+  assert.match(f.ledger(), new RegExp(`BATCH ${open.runId} ABORTED by rw-batch\\.mjs abort.*--not-closed: ${REASON}`));
 });
 
-test('a ticket abort --not-closed cannot save whole keeps the batch record and the lock, and a rerun goes on from what is saved', async t => {
-  const f = live(t), open = await opened(f, [ticket('T-1', ['src/a.js']), ticket('T-2', ['src/b.js'])], { 'src/a.js': '// a\n', 'src/b.js': '// b\n' });
-  const at = id => `left/${open.runId}/${id}.patch`;
-  mkdirSync(join(f.root, 'left', open.runId), { recursive: true }); writeFileSync(join(f.root, at('T-2')), 'another patch\n');
-  const stopped = notClosed(f);
-  assert.equal(stopped.status, 2); assert.match(stopped.reason, /T-2 .*src\/b\.js.*already holds another patch/);
-  assert.equal(f.read(at('T-2')), 'another patch\n'); assert.deepEqual(changed(f), ['src/b.js']);
-  assert.ok(existsSync(join(f.root, BATCH_FILE))); assert.equal(readLease({ productRoot: f.product }).status, 'held');
-  renameSync(join(f.root, at('T-2')), join(f.root, 'aside.patch'));
+test('abort --not-closed with no ticket path changed ends the batch and says that there is none', async t => {
+  const f = live(t); await opened(f, [ticket('T-1', ['src/a.js'])], { 'notes.txt': 'scratch\n' });
   const done = notClosed(f);
-  assert.equal(done.status, 0, done.reason);
-  assert.deepEqual(done.out.tickets.map(entry => [entry.ticket, entry.resume]), [['T-1', at('T-1')], ['T-2', at('T-2')]]);
-  assert.deepEqual(changed(f), []); over(f);
+  assert.equal(done.status, 0, done.reason); assert.match(done.out.next, /No ticket has a changed path there/); over(f);
 });
 
-test('a repository of its own inside a ticket\'s paths is no work a patch can hold: abort --not-closed removes nothing of that ticket', async t => {
-  const f = live(t); await opened(f, [ticket('T-1', ['src/list/**'], { expectedPaths: ['src/list/a.js'] })], { 'src/list/sub/x.js': '// x\n' });
-  git(join(f.product, 'src/list/sub'), 'init', '-q');
-  assert.match(abort(f).reason, /T-1 \(src\/list\/sub\/\)/);
-  assert.match(notClosed(f).reason, /T-1 .*src\/list\/sub\/ is a repository of its own/);
-  assert.equal(text(f, 'src/list/sub/x.js'), '// x\n'); assert.ok(existsSync(join(f.root, BATCH_FILE)));
-});
-
-test('a removal that died part-way is finished by a rerun of abort --not-closed', async t => {
-  const f = live(t), files = { 'src/a.js': '// a\n', 'src/b.js': '// b\n' }, open = await opened(f, [ticket('T-1', Object.keys(files))], files);
-  const patch = `left/${open.runId}/T-1.patch`;
-  git(f.product, 'add', '-A'); const whole = git(f.product, 'diff', '--cached', '--binary', '--full-index', 'HEAD'); git(f.product, 'reset', '-q');
-  mkdirSync(join(f.root, 'left', open.runId), { recursive: true }); writeFileSync(join(f.root, patch), whole);
-  rmSync(join(f.product, 'src/a.js'));
-  const done = notClosed(f);
-  assert.equal(done.status, 0, done.reason); assert.equal(f.read(patch), whole); assert.deepEqual(changed(f), []); over(f);
-});
-
-test('--not-closed is refused for a batch after closed, for no batch, off the batch\'s branch and without a one-line reason', async t => {
-  const f = live(t);
-  assert.match(notClosed(f).reason, /no batch/i);
+test('--not-closed is refused for a batch after closed, for no batch, for a changed batch record and without a one-line reason', async t => {
+  const f = live(t), refusedAs = (reason, given) => { const before = stateOf(f), refused = notClosed(f, given); assert.equal(refused.status, 2); assert.match(refused.reason, reason); assert.deepEqual(stateOf(f), before); };
+  assert.match(notClosed(f).reason, /rw-batch\.json is missing/);
   const { open } = await runBatch(f, [ticket('T-1', ['src/list/a.js'])], { 'src/list/a.js': '// a\n' });
-  const before = stateOf(f), refused = notClosed(f);
-  assert.equal(refused.status, 2); assert.match(refused.reason, /after closed this batch.*rw-batch\.mjs abort --instance <instance-root>/); assert.deepEqual(stateOf(f), before);
+  refusedAs(/after closed this batch.*rw-batch\.mjs abort --instance <instance-root>/);
   codePassed(f); assert.equal(f.resolve().errors, undefined); assert.equal(f.commit().errors, undefined);
   assert.equal(markNotMetered({ ...f.common, reason: 'not measured in this test', runId: open.runId }).errors, undefined);
   await opened(f, [ticket('T-2', ['src/b.js'])], { 'src/b.js': '// b\n' });
-  assert.match(notClosed(f, 'two\nlines').reason, /--not-closed takes a reason: one line/);
-  git(f.product, 'checkout', '-q', '-b', 'elsewhere');
-  const kept = stateOf(f); assert.match(notClosed(f).reason, /not on the batch's branch/); assert.deepEqual(stateOf(f), kept);
+  refusedAs(/--not-closed takes a reason: one line/, 'two\nlines');
+  writeFileSync(join(f.root, BATCH_FILE), JSON.stringify({ ...JSON.parse(f.read(BATCH_FILE)), tickets: [] }));
+  refusedAs(/was changed after the batch opened.*Run abort without it/);
 });
 
 test('a resumed path that still holds what before applied does not stop abort; once a worker changed it, it does', async t => {
-  const f = live(t), first = await opened(f, [ticket('T-1', ['src/a.js'])], { 'src/a.js': '// a\n' });
-  assert.equal(notClosed(f).status, 0);
-  const resume = `left/${first.runId}/T-1.patch`;
+  const f = live(t), resume = 'handoff/T-1.patch';
+  write(f, { 'src/a.js': '// a\n' }); git(f.product, 'add', '-A');
+  mkdirSync(join(f.root, 'handoff')); writeFileSync(join(f.root, resume), git(f.product, 'diff', '--cached', '--binary', '--full-index', 'HEAD')); git(f.product, 'reset', '-q', '--hard');
   await opened(f, [ticket('T-1', ['src/a.js'], { resume })]);
   assert.equal(abort(f).status, 0); assert.deepEqual(changed(f), ['src/a.js']); over(f);
   git(f.product, 'clean', '-fdq');
@@ -119,19 +85,20 @@ test('a resumed path that still holds what before applied does not stop abort; o
   assert.match(abort(f).reason, /T-1 \(src\/a\.js\)/);
 });
 
-test('the claim of an after that died is refused as an open batch is, and --not-closed saves the work and archives the batch', async t => {
-  const f = live(t), open = await opened(f, [ticket('T-1', ['src/a.js'])], { 'src/a.js': '// a\n' }), patch = `left/${open.runId}/T-1.patch`;
+test('the claim of an after that died is refused as an open batch is, and --not-closed archives the batch, names the work and leaves its settlement due', async t => {
+  const f = live(t), open = await opened(f, [ticket('T-1', ['src/a.js'])], { 'src/a.js': '// a\n' });
   deadClaim(f, open.runId);
   const before = stateOf(f), refused = abort(f);
-  assert.equal(refused.status, 2); assert.match(refused.reason, /T-1 \(src\/a\.js\).*--not-closed/); assert.deepEqual(stateOf(f), before);
+  assert.equal(refused.status, 2); assert.match(refused.reason, /T-1 \(src\/a\.js\).*--not-closed.*settlement is still due/); assert.doesNotMatch(refused.reason, /not metered/); assert.deepEqual(stateOf(f), before);
   const done = notClosed(f);
   assert.equal(done.status, 0, done.reason);
-  assert.equal(done.out.stage, 'batch-archived-without-commit'); assert.deepEqual(done.out.tickets.map(entry => entry.resume), [patch]);
-  assert.doesNotMatch(done.out.next, /by hand before the work tree is cleaned/); assert.match(done.out.next, new RegExp(`"resume": "${patch}"`));
-  assert.match(f.ledger(), new RegExp(`BATCH ${open.runId} ARCHIVED WITHOUT COMMIT.*${REASON}.*T-1 ${patch}`));
-  assert.deepEqual(changed(f), []); over(f);
+  assert.equal(done.out.stage, 'batch-archived-without-commit'); assert.match(done.out.next, /saved nothing.*T-1 \(src\/a\.js\)/); assert.doesNotMatch(done.out.next, /no command of the kit can tell/);
+  assert.match(f.ledger(), new RegExp(`BATCH ${open.runId} ARCHIVED WITHOUT COMMIT.*--not-closed: ${REASON}`));
+  assert.deepEqual(changed(f), ['src/a.js']); over(f);
+  git(f.product, 'clean', '-fdq');
+  assert.match(JSON.stringify((await f.before(batchOf(ticket('T-1', ['src/a.js'])))).errors), /settle/);
   assert.equal(markNotMetered({ ...f.common, reason: 'the engine gave no return', runId: open.runId }).errors, undefined);
-  await opened(f, [ticket('T-1', ['src/a.js'], { resume: patch })]); assert.equal(text(f, 'src/a.js'), '// a\n');
+  await opened(f, [ticket('T-1', ['src/a.js'])]);
 });
 
 test('an abort that died between archiving the batch and clearing the team\'s root is finished by a rerun, which makes no second archive', async t => {
@@ -146,17 +113,37 @@ test('an abort that died between archiving the batch and clearing the team\'s ro
   assert.deepEqual(readdirSync(join(f.root, 'batches')), [open.runId]); assert.equal(f.ledger(), ledger); over(f); assert.equal(existsSync(join(f.root, LAUNCH_FILE)), false);
 });
 
-test('work a reviewer held, resumed in a batch abort --not-closed ended, still goes back to that reviewer', async t => {
-  const f = live(t), path = 'src/list/a.js', replan = { cause: 'A reviewer held the work', feasible: 'The finding can be closed', change: 'The resumed work closes the finding' };
-  const { open } = await runBatch(f, [ticket('T-1', [path], { riskFlags: ['payments'] })], { [path]: '// first\n' });
+test('an abort that died with only the progress file left in the team\'s root is finished by a rerun', async t => {
+  const f = live(t), { open } = await runBatch(f, [ticket('T-1', ['src/list/a.js'])], { 'src/list/a.js': '// a\n' });
   codePassed(f);
-  const made = f.brief('security'), report = failing(reportOf(made), 'T-1', SECRET);
-  assert.equal(f.judge('security', transcriptOf(f, made, { report })).outcome, 'accepted');
-  assert.equal(f.resolve().errors, undefined); assert.equal(abortBatch(f.common).errors, undefined);
-  assert.equal(markNotMetered({ ...f.common, reason: 'not measured in this test', runId: open.runId }).errors, undefined);
-  const second = await opened(f, [ticket('T-2', [path], { resume: `reviews/held/${open.runId}/T-1.patch`, replan })], { [path]: '// first\n// again\n' });
-  assert.equal(notClosed(f).status, 0);
-  const copy = 'handoff/T-2.patch'; mkdirSync(join(f.root, 'handoff'), { recursive: true }); copyFileSync(join(f.root, `left/${second.runId}/T-2.patch`), join(f.root, copy));
-  const { after } = await runBatch(f, [ticket('T-2', [path], { resume: copy, replan })], { [path]: '// first\n// again\n// more\n' });
-  assert.deepEqual(after.tickets[0].review.required, ['security', 'code']);
+  const progress = JSON.stringify({ runId: open.runId, commits: [] }); writeFileSync(join(f.root, PROGRESS_FILE), progress);
+  const first = abortBatch(f.common); assert.equal(first.errors, undefined, JSON.stringify(first.errors));
+  const ledger = f.ledger(); writeFileSync(join(f.root, PROGRESS_FILE), progress);
+  const again = abort(f);
+  assert.equal(again.status, 0, again.reason); assert.equal(again.out.digest, first.digest);
+  assert.equal(existsSync(join(f.root, PROGRESS_FILE)), false); assert.equal(f.ledger(), ledger); over(f);
+});
+
+test('an archive whose abandonment note names another run does not finish an abort', async t => {
+  const f = live(t), { open } = await runBatch(f, [ticket('T-1', ['src/list/a.js'])], { 'src/list/a.js': '// a\n' });
+  codePassed(f);
+  const kept = Object.fromEntries([BATCH_FILE, AFTER_FILE].map(file => [file, f.read(file)])); assert.equal(abortBatch(f.common).errors, undefined);
+  const path = join(f.root, 'batches', open.runId, 'abandoned.json'), { digest: _, ...note } = JSON.parse(readFileSync(path, 'utf8')), other = { ...note, runId: 'rw-other' };
+  writeFileSync(path, JSON.stringify({ ...other, digest: digest(other) }));
+  for (const [file, content] of Object.entries(kept)) writeFileSync(join(f.root, file), content);
+  const again = abort(f);
+  assert.equal(again.status, 0, again.reason); assert.notEqual(again.out.runId, 'rw-other'); assert.equal(readdirSync(join(f.root, 'batches')).length, 2);
+});
+
+test('when Git cannot read the product work tree, abort refuses and names --not-closed, which ends the batch and says the work is not named', async t => {
+  const f = live(t), open = await opened(f, [ticket('T-1', ['src/app.js'])], { 'src/app.js': 'export const x = 2;\n' });
+  writeFileSync(join(f.product, '.git/index'), 'not an index');
+  const refused = abort(f);
+  assert.equal(refused.status, 2); assert.match(refused.reason, /cannot be read.*Nothing was changed.*--not-closed "<reason>"/);
+  assert.equal(existsSync(join(f.root, BATCH_FILE)), true);
+  const done = notClosed(f);
+  assert.equal(done.status, 0, done.reason); assert.equal(done.out.lockReleased, true);
+  assert.match(done.out.next, /saved nothing and did not touch the product work tree.*could not be read, so the work of its tickets is not named/);
+  assert.equal(existsSync(join(f.root, BATCH_FILE)), false); assert.equal(text(f, 'src/app.js'), 'export const x = 2;\n');
+  assert.match(f.ledger(), new RegExp(`BATCH ${open.runId} ABORTED by rw-batch\\.mjs abort.*--not-closed: ${REASON}`));
 });

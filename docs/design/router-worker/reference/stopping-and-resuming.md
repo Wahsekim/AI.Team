@@ -128,27 +128,21 @@ There are two ways on:
   and settled.
 - The engine gave no usable output, or `after` refuses it: run `abort
   --instance <instance-root> --not-closed "<reason>"`. The reason is one line of
-  at most 200 characters and goes into the ledger line. The run is then in no
-  ledger of runs, is not metered and owes no settlement. When an `after` that
-  died left its claim, the batch is archived as before, and the next `before`
-  asks for its settlement.
+  at most 200 characters and goes into the ledger line.
 
-`abort --not-closed` closes the write boundary. It keeps the lock, saves each
-ticket's changed paths as `left/<run id>/<ticket>.patch` and takes them out of
-the work tree, as `left` does. Only then does it remove the batch record and
-release the lock. It prints each ticket's `resume` value for the next
-`BATCH.json`. A file two tickets share goes into the patch of the one that
-follows, and `shared` names it: resume both tickets. The paths in `outside` are
-no ticket's work and stay in the tree. When a ticket resumed saved work,
-`left/<run id>/origins.json` keeps which work that was, so that a reviewer who
-held it still reviews it, and its earlier runs still count.
+`abort --not-closed` ends the batch without this check. The kit saves nothing
+and does not touch the product work tree. The output names each ticket's changed
+paths, at most three of each and a count. Save that work by hand before the
+work tree is cleaned. The run is then in no ledger of runs and is not metered.
+When an `after` that died left its claim, the batch is archived, and the next
+`before` asks for its settlement. `--not-closed` is refused for a batch `after`
+closed and for a batch record that is missing or was changed. When no ticket
+path is changed it is accepted, and the output says so.
 
-It needs the product on the batch's branch. It stops at the first ticket it
-cannot save whole and names the paths and the cause. The boundary is then
-closed, and the batch record, the lock and the patches already saved stay. Run
-it again once the cause is gone: it goes on from what is saved, and it finishes
-a removal that died part-way. No patch is written over. It is refused for a
-batch `after` closed.
+When Git cannot read the state of the product repository, `abort` refuses a
+batch `after` has not closed: it cannot tell whether work is there. `abort
+--not-closed` then still ends the batch, and its output says that the work is
+not named.
 
 An `abort` that died after it archived the batch and before it cleared the
 team's root is finished by running `abort` again. It returns the note of the

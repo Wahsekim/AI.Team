@@ -12,7 +12,7 @@
 //   smoke batch ran beside stays open, and a second abort ends it. A batch that
 //   "after" closed is archived; each ticket flagged for review that no review passed is saved as a patch under
 //   reviews/held/<run id>/ and taken out of the work tree. A batch "after" has not closed is refused while a ticket's work is in the
-//   product tree: run after first, or give --not-closed, which saves that work under left/<run id>/ and prints the resume of each.
+//   product tree: run after first, or give --not-closed: that work then stays there, unsaved, and the output names it per ticket.
 // left --instance <instance-root> [--run <run id>]
 //   For an archived batch (the newest by default): saves the work each ticket left in the product work tree as a patch
 //   under left/<run id>/, takes it out of the tree and prints the resume of each. Exit 2 when refused or a ticket is left.
