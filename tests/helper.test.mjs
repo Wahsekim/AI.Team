@@ -272,11 +272,13 @@ test('a to-do whose steps name an expected output is refused from the helper and
 test('the hook lets the helper close a to-do only with the option that has its output check', () => {
   for (const command of ['node /k/scripts/owner-todo.mjs done 3 --from-helper --instance .', 'node \'/k it/scripts/owner-todo.mjs\' done --from-helper 3 --instance . --quote "B first; then git push" --accept',
     'node /k/scripts/owner-todo.mjs done 3 --instance . --quote "yes" --accept --from-helper', 'node /k/scripts/owner-todo.mjs list --instance .', 'grep -rn "owner-todo.mjs done 3" docs',
-    'cat > /tmp/n.md <<\'EOF\'\nrun: owner-todo.mjs done 3\nEOF'])
+    'cat > /tmp/n.md <<\'EOF\'\nrun: owner-todo.mjs done 3\nEOF', 'node k/owner-todo.mjs done 3 --instance . \\\n  --from-helper', 'node k/owner-todo.mjs done 3 --instance . --quote "B first\nthen C" --accept --from-helper',
+    'node k/owner-todo.mjs done 3 --from-helper --instance .\nnode k/owner-todo.mjs done 4 --from-helper --instance .'])
     assert.equal(bash(command), 'allow', command);
   for (const command of ['node /k/scripts/owner-todo.mjs done 3 --instance .', 'node \'/k it/scripts/owner-todo.mjs\' done 3 --instance . --quote "git push" --accept', 'node "/k/scripts/owner-todo.mjs" "done" 3 --instance .',
     'node k/owner-todo.mjs done 3 --instance . --quote "no --from-helper here" --accept', 'node k/owner-todo.mjs done 3 --from-helper --instance . && node k/owner-todo.mjs done 4 --instance .',
-    'node k/owner-todo.mjs \\\n  done 3 --instance .', 'bash -c "node k/owner-todo.mjs done 3 --instance ."', 'echo "$(node k/owner-todo.mjs done 3 --instance .)"'])
+    'node k/owner-todo.mjs \\\n  done 3 --instance .', 'bash -c "node k/owner-todo.mjs done 3 --instance ."', 'echo "$(node k/owner-todo.mjs done 3 --instance .)"',
+    'node k/owner-todo.mjs done 3 --instance .\nnode k/owner-todo.mjs done 4 --from-helper --instance .', 'node k/owner-todo.mjs done 3 --instance .\n\nnode k/owner-todo.mjs done 4 --instance . --from-helper'])
     assert.equal(bash(command), 'deny', command);
   assert.match(decideHelperCall({ tool_name: 'Bash', tool_input: { command: 'node k/owner-todo.mjs done 3 --instance .' } }, { scratch: SCRATCH }).reason, /owner-todo\.mjs done.*--from-helper/);
 });

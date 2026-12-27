@@ -21,7 +21,7 @@ const VALUE_OPTIONS = { git: ['-C', '-c', '--git-dir', '--work-tree', '--namespa
 const GH_READS = /^(?:(?:pr|issue|run|repo|release|workflow|label) (?:view|list|diff|checks|status|watch)\b|search\b|auth status\b|api graphql\b(?![^]*\bmutation\b)|api\b(?! graphql\b)(?!.* (?:-X|-f|-F|--method|--field|--raw-field|--input)))/;
 const BATCH_TOOLS = /\b(rw-batch|launch-router-worker)\.mjs\b/;
 const CLOSES = /owner-todo\.mjs["']?(?=\s)/g;
-const PROGRAM = /(?<![\w.-])(git|gh)(?=\s|$)/g, WORD = /\s*((?:"[^"]*"|'[^']*'|[^\s;&|()<>`"'])+)/y;
+const PROGRAM = /(?<![\w.-])(git|gh)(?=\s|$)/g, WORD = /[^\S\n]*((?:"[^"]*"|'[^']*'|[^\s;&|()<>`"'])+)/y;
 const QUOTED = /"(?:\\.|[^"\\])*"|'[^']*'/g;
 // A redirection with its target, or a quoted text to keep as it is.
 const REDIRECT = /("(?:\\.|[^"\\])*"|'[^']*')|\d*(?:<{1,2}|&?>{1,2})&?\s*(?:"(?:\\.|[^"\\])*"|'[^']*'|[^\s;&|()"'])+/g;
