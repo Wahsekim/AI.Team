@@ -104,8 +104,13 @@ function reviewsCancelled({ instance, folder, names, after }) {
   return (!unjudged || Object.values(after.reviews).every(review => review.tickets.every(ticket => unjudged.includes(ticket))))
     && noVerdictIn(instance, after.runId);
 }
-// ADR 0011, decision 23: each judged reviewer call is set against the authorization frozen with the batch. Its meter row
-// is the main-session agent of the reviewer's wrapper whose transcript is the one the verdict was judged from. ADR 0012,
+// The meter row of a judged reviewer call: the main-session agent of the reviewer's wrapper whose transcript is the one the verdict was judged from.
+export function reviewRowOf({ batch, meter, reviewer, transcript }) {
+  const real = file => { try { return realpathSync(file); } catch { return null; } };
+  return (Array.isArray(meter?.subagents) ? meter.subagents : []).find(row => !row?.workflowRunId && typeof row.file === 'string' && Number.isSafeInteger(row.harnessEq)
+    && row.agentType === batch.reviewWrappers?.[reviewer] && real(row.file) === transcript.file);
+}
+// ADR 0011, decision 23: each judged reviewer call is set against the authorization frozen with the batch. ADR 0012,
 // decision 23: a call the external reviewer answered is no kit call; its usage is in `external`, in the provider's unit.
 // An internal call whose brief fell back from the external reviewer names the reason, unless its role was not routed.
 function reviewCalls({ batch, after, kept, cancelled, meter, claims = {} }) {
@@ -118,8 +123,6 @@ function reviewCalls({ batch, after, kept, cancelled, meter, claims = {} }) {
   if (!judged.length) return { reviews: [], findings: [] };
   const authorizedTokens = batch.limits?.authorizationPerReviewerCall;
   need(Number.isSafeInteger(authorizedTokens), 'The batch record carries no authorization per reviewer call');
-  const real = file => { try { return realpathSync(file); } catch { return null; } };
-  const rows = (Array.isArray(meter?.subagents) ? meter.subagents : []).filter(row => !row?.workflowRunId && typeof row.file === 'string' && Number.isSafeInteger(row.harnessEq));
   // A resumed reviewer keeps one transcript across attempts: its row is the whole of that agent's usage, counted once, on the last attempt.
   const lastOf = file => judged.findLastIndex(entry => entry.transcript.file === file);
   const fellBack = ({ reviewer, briefAttempt }) => { const claim = claims[`${reviewer}-${briefAttempt}`]?.at(-1);
@@ -127,7 +130,7 @@ function reviewCalls({ batch, after, kept, cancelled, meter, claims = {} }) {
   const findings = [], reviews = judged.map(({ reviewer, attempt, briefAttempt, transcript, provider }, index) => {
     if (provider === 'codex') return { reviewer, attempt, transcript: transcript.file, provider, spentTokens: null, overrun: null };
     if (lastOf(transcript.file) !== index) return { reviewer, attempt, transcript: transcript.file, spentTokens: null, countedWith: judged[lastOf(transcript.file)].attempt, authorizedTokens, overrun: null, ...fellBack({ reviewer, briefAttempt }) };
-    const row = rows.find(candidate => candidate.agentType === batch.reviewWrappers?.[reviewer] && real(candidate.file) === transcript.file);
+    const row = reviewRowOf({ batch, meter, reviewer, transcript });
     if (!row) findings.push({ code: 'REVIEW_NOT_METERED', reviewer, attempt, transcript: transcript.file });
     return { reviewer, attempt, transcript: transcript.file, spentTokens: row?.harnessEq ?? null, authorizedTokens, overrun: row ? row.harnessEq > authorizedTokens : null, ...fellBack({ reviewer, briefAttempt }) };
   });

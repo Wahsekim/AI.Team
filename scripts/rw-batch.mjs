@@ -27,6 +27,7 @@
 //   dispatch. Stops where a record needs the PM, exit 2, and at a failure, with that step's exit. Each --past goes on past the stop it names. Logs: .rw-chain/<run id>/.
 // finish --run <run id> --instance <instance-root> --session <session-dir> [--review <reviewer>=<agent id> ...] [--not-verified "<reason>"] [--pass-amber] [--past <step>:<digest8> ...] [--pushed <remote>/<branch>] [--pipeline passed|failed] [--merged [<ref>] [--note "<text>"]]
 //   Runs review for each agent named, resolve, commit, measure-spawn.mjs and settle in the same way, once every step of close is done. Same stops, exits and logs.
+//   Closes the open lifecycle entry of each reviewer call named with --review, its tokens measured from the agent's record; names one it could not close, with the command.
 //   Then runs deliver for what --pushed, --pipeline and --merged say has happened. A failed pipeline is recorded and stops it, exit 2. It never pushes, waits or merges.
 // settle METER.json --instance <instance-root> [--run <run id>] [--receipt]
 //   METER.json is `measure-spawn.mjs <session-dir> --json`. Sets each ticket's measured usage against its

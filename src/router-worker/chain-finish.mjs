@@ -14,6 +14,7 @@ import { walk } from './chain-walk.mjs';
 import { passable } from './chain-ways.mjs';
 import { stepsStanding } from './upkeep.mjs';
 import { KitError } from './kit-error.mjs';
+import { closeReviewerEntry } from './reviewer-close.mjs';
 
 // `finish`: the steps from the reviewers' answers to the settlement, each run as the command a PM types.
 const REVIEW = /^([a-z][a-z0-9-]*)=(\S+)$/;
@@ -74,10 +75,18 @@ function escalatedLine(s, o) {
   const id = s.escalations.length > 1 ? '"<escalation id>"' : shellWord(s.escalations[0].id);
   return [`escalated to the owner: ${someOf(s.escalations.map(entry => `${entry.ticket} (${entry.kind})`), 5, 'reviews/escalations.jsonl')}. Each, and every ticket related to it, is blocked until the owner runs at a terminal: ${typed(['team-mode.mjs', 'acknowledge'])} ${id} --instance ${shellWord(shown(o.root))}`];
 }
+// Closes the entry of each internal reviewer call the PM named, once in a run, and keeps what the summary says of it by reviewer.
+const closingOf = (o, said = new Map()) => ({ said, close({ reviewer }, s) {
+  const { verdict, records = [], external = [] } = s.reviews[reviewer] ?? {}, agent = o.agents[reviewer];
+  if (!agent || !verdict || external.includes(verdict.attempt) || said.has(reviewer)) return;
+  const earlier = records.filter(entry => entry.attempt < verdict.attempt && entry.file === verdict.transcript?.file).map(entry => entry.attempt);
+  said.set(reviewer, closeReviewerEntry({ root: o.root, session: o.session, agent, batch: s.batch, verdict, earlier }));
+} });
 // What the line of a step adds: the stop it went past, and what its command said that the records do not hold. `warned` collects what `commit` left to the PM.
-const detailOf = (o, warned) => (step, s, { ran, stop }) => {
+const detailOf = (o, warned, entries) => (step, s, { ran, stop }) => {
   const others = ran?.others ?? [], passed = stop ? null : step.stop === FROM_OUTPUT ? ran?.found?.why : step.stop(s, o)?.why;
   const marks = passed ? [`its stop (${passed}) was passed`] : [], more = {};
+  if (entries.get(step.reviewer)) marks.push(entries.get(step.reviewer));
   if (step.name === 'resolve' && stop) marks.push(...escalatedLine(s, o));
   if (step.name === 'commit' && ran) {
     const { warning, disposal = [] } = readJSON(ran.out) ?? {};
@@ -128,14 +137,14 @@ export async function runFinish(argv, usage) {
   const o = { ...nearer(given), tip: () => tip === undefined ? tip = tipOf(o.root, o.pushed) : tip };
   let s, tip;
   const read = () => { s = chainState(o.root, o.run); if (s.problem) throw new KitError(s.problem); return s; };
-  const next = (pasts = [], earlier = []) => s ? lineOf(s, o, [...earlier, ...pasts]) : `the same finish command, with ${pastsSaid([...earlier, ...pasts])}`, commands = commandsOf(o.root, o.run), warned = [];
-  const { enter, missing, concluded, faulted, report } = reporterOf({ name: 'finish', runId: o.run, o, commands, next, detail: detailOf(o, warned), onFailure: onFailure(o, next) });
+  const next = (pasts = [], earlier = []) => s ? lineOf(s, o, [...earlier, ...pasts]) : `the same finish command, with ${pastsSaid([...earlier, ...pasts])}`, commands = commandsOf(o.root, o.run), warned = [], closing = closingOf(o);
+  const { enter, missing, concluded, faulted, report } = reporterOf({ name: 'finish', runId: o.run, o, commands, next, detail: detailOf(o, warned, closing.said), onFailure: onFailure(o, next) });
   try {
     if (![o.session, `${o.session}.jsonl`].some(existsSync)) return refuse(`--session ${given.as[given.session]} does not exist: name the folder of the session that ran the engine and the reviewers`);
     const refused = refusedAtStart(read(), o);
     if (refused) return refuse(refused);
     const wants = step => step.reviewer && !o.agents[step.reviewer] ? { why: 'no-verdict', digest: '', show: {} } : null;
-    const result = await walk({ o, read, steps: now => finishing(now, o), commands, enter, wants, passes: why => passable('finish', why), gathers: step => Boolean(step.reviewer), leaving: now => recordPassed(o.root, o.run, passedAmbers(now, o)) });
+    const result = await walk({ o, read, steps: now => finishing(now, o), commands, enter: (step, s, at) => { closing.close(step, s); enter(step, s, at); }, wants, passes: why => passable('finish', why), gathers: step => Boolean(step.reviewer), leaving: now => recordPassed(o.root, o.run, passedAmbers(now, o)) });
     if (result.end !== 'ended') return concluded(result);
     return missing(s, finishing(s, o)) ?? report({ head: `DONE${warned.length ? ' with a warning of commit' : ''}${waitsFor(s)}`, code: 0, yours: ['yours now:', ...yoursOf(s, o, warned)] });
   } catch (error) { return faulted(error); }
