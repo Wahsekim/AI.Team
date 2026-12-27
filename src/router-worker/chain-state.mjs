@@ -12,7 +12,7 @@ import { currentClaim } from './external-call-state.mjs';
 import { routedSetting } from './external-setting.mjs';
 import { failuresAtBriefs, verdictsRead } from './review-resolve.mjs';
 import { linkedEntries } from './review-entries.mjs';
-import { unsavedIn } from './batch-left.mjs';
+import { settledSince, unsavedIn } from './batch-left.mjs';
 import { numberedEscalations } from './escalations.mjs';
 import { monitoringOf, recordedAttestations } from './monitoring.mjs';
 import { ownerAnswers } from './owner-step.mjs';
@@ -76,12 +76,8 @@ export function reviewCallsOf(instance, s) {
   }));
 }
 
-// The tickets whose work an abort left in the product work tree, or null when that cannot be read. A batch settled since is left alone:
-// what is in the tree now, the PM brought back.
-function unsavedOf(instance, { runId }, { abandoned, settlement }) {
-  if (!abandoned || (settlement && (settlement.settledAt ?? settlement.markedAt) > abandoned.archivedAt)) return [];
-  return attempt(() => unsavedIn({ instance, productRoot: productOf(instance), runId }).tickets, null);
-}
+// The tickets of an aborted batch whose work is in the product work tree, or null when that cannot be read.
+const inTreeOf = (instance, { runId }, { abandoned }) => abandoned ? attempt(() => unsavedIn({ instance, productRoot: productOf(instance), runId }).tickets, null) : [];
 
 // The state of the batch `runId`, or of the latest one; { problem } when there is none or the batches cannot be listed.
 export function chainState(instance, runId) {
@@ -91,6 +87,7 @@ export function chainState(instance, runId) {
   // Every record is bound to the batch record: without it none can be trusted.
   const kept = sealed.batch ? sealed : {}, after = kept.after ?? null;
   const at = name => open ? join(instance, RECORDS[name]) : join(instance, ARCHIVE, run.runId, name);
+  const inTree = inTreeOf(instance, run, kept);
   const verdicts = attempt(() => keptOf(instance, run.runId, at('reviews.json')), null);
   const reviews = after ? attempt(() => reviewsOf({ instance, run, batch: kept.batch, after, kept: verdicts }), Object.fromEntries(Object.keys(after.reviews).map(name => [name, UNKNOWN]))) : null;
   const inRootFiles = [BATCH_FILE, AFTER_FILE, PROGRESS_FILE].map(file => readJSON(join(instance, file))?.runId);
@@ -112,7 +109,8 @@ export function chainState(instance, runId) {
     commit: partOf(run.records.commit, kept.commit),
     // null: the archive does not say. An abort that made no commit archives no list of them.
     committed: open ? 0 : attempt(() => kept.abandoned?.commitsMade.length === 0 ? 0 : archivedCommits(instance, run.runId).commits.length, null),
-    unsaved: unsavedOf(instance, run, kept),
+    // `unsaved`: those of them that finish runs left for.
+    inTree, unsaved: kept.abandoned && settledSince(instance, run.runId) ? [] : inTree,
     settlement: partOf(run.records.settlement, kept.settlement),
     delivery: log.unreadable || log.broken ? UNKNOWN : log.last ? { state: 'read', record: log.last, pushedTip: log.lines.findLast(line => line.state === 'pushed')?.evidence?.tip ?? null } : ABSENT,
   };

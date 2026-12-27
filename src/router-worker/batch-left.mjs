@@ -5,7 +5,7 @@ import { instanceOf } from './roots.mjs';
 import { git, acquireLease, releaseLease } from './lease.mjs';
 import { readBoundary, stateOf } from './write-boundary.mjs';
 import { BATCH_FILE, AFTER_FILE, ARCHIVE, RUN_ID, TICKET_ID, plain } from './batch-files.mjs';
-import { Refusal, intact, LEFT_COMMAND } from './batch-record.mjs';
+import { Refusal, intact, settles, LEFT_COMMAND } from './batch-record.mjs';
 import { setAside, heldAt, savedWhole, productState, attributable, resolving, BY_HAND } from './review-resolve.mjs';
 import { changedPaths } from './product-state.mjs';
 import { resumePlan } from './batch-resume.mjs';
@@ -47,7 +47,7 @@ function archivesOf(instance) {
   return ids.map(id => ({ id, batch: readJSON(join(instance, ARCHIVE, id, 'batch.json')) }));
 }
 
-const undated = ({ batch }) => typeof batch?.openedAt !== 'string';
+const undated = ({ batch }) => typeof batch?.openedAt !== 'string' || !/^\d{4}-\d{2}-\d{2}T/.test(batch.openedAt) || Number.isNaN(Date.parse(batch.openedAt));
 const newestOf = all => [...all].sort((a, b) => a.batch.openedAt.localeCompare(b.batch.openedAt) || a.id.localeCompare(b.id)).at(-1);
 
 // The archived batch named, or the newest by its opening.
@@ -95,6 +95,12 @@ function uncommitted({ instance, id, batch, after }) {
 export function tracedArchive(instance, id) {
   const [batch, after] = ['batch.json', 'after.json'].map(name => readJSON(join(instance, ARCHIVE, id, name)));
   return attributable(batch, after) ? { batch, after } : null;
+}
+
+// Whether an aborted batch was settled after its abort archived it. No command then runs left on its own: the PM may have brought back what is in the tree.
+export function settledSince(instance, id) {
+  const [settlement, abandoned] = ['settlement.json', 'abandoned.json'].map(name => readJSON(join(instance, ARCHIVE, id, name)));
+  return settles(settlement, id) && (settlement.settledAt ?? settlement.markedAt) > abandoned?.archivedAt;
 }
 
 // The tickets whose work is still in the product work tree, when `runId`, or any when none is named, is the newest archive and an aborted batch.

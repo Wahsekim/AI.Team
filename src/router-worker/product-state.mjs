@@ -17,9 +17,9 @@ export function defaultBranches(product) {
   const remotes = (git(product, 'for-each-ref', '--format=%(symref:short)', 'refs/remotes/*/HEAD') ?? '').split('\n').filter(Boolean).map(name => name.split('/').slice(1).join('/'));
   return [...new Set([...remotes, git(product, 'config', '--get', 'init.defaultBranch')?.trim(), 'main', 'master'].filter(Boolean))];
 }
-// Every path the work tree holds beyond HEAD, both sides of a rename, exactly as Git names them.
+// Every path the work tree holds beyond HEAD, both sides of a rename, exactly as Git names them. Without the optional lock, status leaves the index file as it is.
 export function changedPaths(product) {
-  const status = git(product, 'status', '--porcelain', '-z', '--untracked-files=all');
+  const status = git(product, '--no-optional-locks', 'status', '--porcelain', '-z', '--untracked-files=all');
   need(status !== null, 'The state of the product repository cannot be read');
   const fields = status.split('\0').filter(Boolean), paths = [];
   for (let i = 0; i < fields.length; i++) { paths.push(fields[i].slice(3)); if (/^[RC]/.test(fields[i]) || /^.[RC]/.test(fields[i])) paths.push(fields[++i]); }

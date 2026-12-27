@@ -1,11 +1,12 @@
 // abort of a batch after closed saves what each ticket left, as left does, in the same command.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileSync, existsSync, mkdirSync } from 'node:fs';
+import { writeFileSync, readFileSync, existsSync, mkdirSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { abortBatch } from '../src/router-worker/batch-abort.mjs';
 import { AFTER_FILE } from '../src/router-worker/batch-files.mjs';
+import { acquireLease, readLease, releaseLease } from '../src/router-worker/lease.mjs';
 import { git } from './fixtures/router-worker/standing-team.mjs';
 import { ticket, live, changed, runBatch, codePassed } from './fixtures/router-worker/review.mjs';
 
@@ -63,4 +64,53 @@ test('a batch whose after record was changed is archived as before: left is not 
   const { f } = await closed(t); writeFileSync(join(f.root, AFTER_FILE), JSON.stringify({ ...JSON.parse(f.read(AFTER_FILE)), note: 'changed by hand' }));
   const tree = changed(f), done = abort(f);
   assert.equal(done.status, 0, done.stderr); assert.match(done.out.next, /save it by hand before the work tree is cleaned/); assert.equal(Object.hasOwn(done.out, 'left'), false); assert.deepEqual(changed(f), tree);
+});
+
+// abort in a process of its own, killed (SIGKILL) when its left has saved the patch `mine` and still holds the lock.
+const killedInLeft = (f, mine) => spawnSync(process.execPath, ['--input-type=module', '-e', `import fs from 'node:fs'; import { syncBuiltinESMExports } from 'node:module';
+const rename = fs.renameSync; fs.renameSync = (from, to) => { rename(from, to); if (String(to).endsWith(${JSON.stringify(mine)})) process.kill(process.pid, 'SIGKILL'); };
+syncBuiltinESMExports();
+const { abortAndSave } = await import(${JSON.stringify(new URL('../src/router-worker/batch-abort-left.mjs', import.meta.url).href)}); abortAndSave(${JSON.stringify(f.common)});`], { encoding: 'utf8' });
+
+test('after a left that was killed holding the lock, abort adds no ledger line, frees the lock and names the left command, which saves the work', async t => {
+  const { f, runId, mine } = await closed(t), died = killedInLeft(f, mine);
+  assert.equal(died.signal, 'SIGKILL', died.stderr); assert.equal(existsSync(join(f.root, `batches/${runId}/abandoned.json`)), true);
+  assert.equal(readLease({ productRoot: f.product }).lease.commandPid, died.pid, 'the killed left still holds the lock');
+  const ledger = f.ledger(), again = abort(f);
+  assert.equal(again.status, 2, JSON.stringify(again.out)); assert.match(again.stderr, new RegExp(`no batch to abort.*rw-batch\\.mjs left --instance <instance-root> --run ${runId}"`)); assert.equal(f.ledger(), ledger);
+  assert.equal(readLease({ productRoot: f.product }).status, 'free', 'another team can take the product'); assert.ok(changed(f).includes('src/list/a.js'));
+  const saved = spawnSync(process.execPath, ['kit/scripts/rw-batch.mjs', 'left', '--instance', '.', '--run', runId], { cwd: f.root, encoding: 'utf8' });
+  assert.equal(saved.status, 0, saved.stderr); assert.deepEqual(changed(f), ['notes.txt']); assert.equal(existsSync(join(f.root, mine)), true);
+});
+
+test('a command that still runs keeps its lock when abort finds no batch, beside work left to save', async t => {
+  const { f } = await closed(t); assert.equal(abortBatch(f.common).errors, undefined);
+  const taken = acquireLease({ teamRoot: f.root, productRoot: f.product, command: true }), ledger = f.ledger(), refused = abort(f);
+  assert.equal(refused.status, 2); assert.match(refused.stderr, /still running/); assert.equal(f.ledger(), ledger); assert.equal(readLease({ productRoot: f.product }).lease.digest, taken.lease.digest);
+  releaseLease({ productRoot: f.product, lease: taken.lease.digest });
+});
+
+test('an archived record whose opening is no date is passed over, as one that cannot be read: the work of the newest batch is still named', async t => {
+  const { f, runId } = await closed(t); assert.equal(abortBatch(f.common).errors, undefined);
+  const damaged = join(f.root, 'batches/rw-damaged'); mkdirSync(damaged);
+  for (const openedAt of ['bad-date', 'x 1']) { writeFileSync(join(damaged, 'batch.json'), JSON.stringify({ openedAt })); assert.match(abort(f).stderr, new RegExp(`--run ${runId}"`), openedAt); }
+});
+
+test('an abort that only looks for unsaved work leaves the index of the product as it is', async t => {
+  const { f } = await closed(t); assert.equal(abortBatch(f.common).errors, undefined);
+  const tracked = git(f.product, 'ls-files').split('\n')[0], index = join(f.product, '.git/index');
+  // The same content with another time: an ordinary git status would write what it read into the index.
+  utimesSync(join(f.product, tracked), new Date(1e12), new Date(1e12));
+  const before = readFileSync(index); assert.match(abort(f).stderr, /no batch to abort/); assert.deepEqual(readFileSync(index), before);
+});
+
+test('abort typed again after one that died clearing the root and a settlement by hand leaves the work in the tree and names left', async t => {
+  const { f, runId } = await closed(t), root = ['rw-batch.json', AFTER_FILE].map(file => [file, f.read(file)]);
+  assert.equal(abortBatch(f.common).errors, undefined);
+  const kit = (...words) => spawnSync(process.execPath, ['kit/scripts/rw-batch.mjs', ...words, '--instance', '.', '--run', runId], { cwd: f.root, encoding: 'utf8' });
+  assert.equal(kit('settle', '--not-metered', 'the transcripts are gone').status, 0);
+  for (const [file, text] of root) writeFileSync(join(f.root, file), text);
+  const tree = changed(f), done = abort(f);
+  assert.equal(done.status, 0, done.stderr); assert.match(done.out.leftNotRun, new RegExp(`settled after it was archived.*left --instance \\. --run ${runId}$`)); assert.deepEqual(changed(f), tree); assert.equal(existsSync(join(f.root, AFTER_FILE)), false);
+  assert.equal(kit('left').status, 0); assert.deepEqual(changed(f), ['notes.txt']);
 });

@@ -146,10 +146,14 @@ not named.
 
 An `abort` that died after it archived the batch and before it cleared the
 team's root is finished by running `abort` again. It returns the note of the
-archive, makes no second one, and runs `left`. When the root is already clear,
-`abort` finds no batch and names `left`. It gives `--run <run id>` when the
-newest archive is an aborted batch and work of its tickets is still in the
-product work tree.
+archive, makes no second one, and runs `left`. When the batch was settled after
+it was archived, `abort` and `finish` do not run `left`: you may have brought
+back what is in the product work tree. It stays there, and the output names the
+`left` command. When the root is already clear, `abort` finds no batch and names
+`left`. It gives `--run <run id>` when the newest archive is an aborted batch and
+work of its tickets is still in the product work tree. A `left` that was killed
+leaves its lock: with such work in the tree, `abort` releases that lock, writes
+no ledger line and names `left` in the same way.
 
 When the write-boundary file is missing or was changed, abort still releases
 the lock and removes the record, and says the boundary was not restored: every

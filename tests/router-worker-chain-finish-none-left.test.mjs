@@ -5,8 +5,8 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSyn
 import { join } from 'node:path';
 import { abortBatch } from '../src/router-worker/batch-abort.mjs';
 import { git } from './fixtures/router-worker/standing-team.mjs';
-import { changed } from './fixtures/router-worker/review.mjs';
-import { json, cli, answered, finish, pastIn, pastsIn, said, bounded, ready, linesIn, pasted, HIGH } from './fixtures/router-worker/chain.mjs';
+import { changed, ticket } from './fixtures/router-worker/review.mjs';
+import { json, reseal, cli, answered, finish, pastIn, pastsIn, said, bounded, ready, linesIn, pasted, sessionOf, HIGH } from './fixtures/router-worker/chain.mjs';
 
 const BATCH = 'kit/scripts/rw-batch.mjs', ROOT_FILES = ['rw-batch.json', 'rw-batch-after.json', 'rw-batch-resolution.json', 'rw-batch-reviews.json'];
 const has = (f, file) => existsSync(join(f.root, file)), headOf = f => git(f.product, 'rev-parse', 'HEAD');
@@ -76,4 +76,34 @@ test('a none-left stop is passed only by its own digest, and a batch settled ear
   const other = finish(f, runId, '--past', 'resolve:00000000'); assert.deepEqual([other.status, other.stdout], [2, '']); assert.equal(has(f, 'batches'), false);
   assert.equal(cli(f, [BATCH, 'settle', '--not-metered', 'the transcripts are gone', '--instance', '.']).status, 0);
   const done = finish(f, runId, ...pastsIn(stop)); assert.match(done.stdout, /abort +done now[\s\S]*settle +done earlier/, said(done)); archivedOnce(f, runId);
+});
+
+// An abort that died clearing the team's root, whose batch the PM settled by hand and whose held work the PM then brought back.
+const settledByHand = [['--not-metered', 'the transcripts are gone'], null];
+for (const words of settledByHand) test(`finish after an abort that died clearing the root and a settlement by hand (${words ? words[0] : 'metered'}) clears the root, keeps the work brought back and names left for it`, async t => {
+  const { f, runId, line } = await noneLeft(t), kept = ROOT_FILES.map(file => [file, f.read(file)]), archive = `batches/${runId}`;
+  assert.equal(abortBatch(f.common).errors, undefined);
+  if (words) assert.equal(cli(f, [BATCH, 'settle', ...words, '--instance', '.', '--run', runId]).status, 0);
+  else { const meter = join(f.base, 'METER.json'), measured = cli(f, ['kit/scripts/measure-spawn.mjs', sessionOf(f), '--json'], { CLAUDE_CONFIG_DIR: f.base }); writeFileSync(meter, measured.stdout);
+    const settled = cli(f, [BATCH, 'settle', meter, '--instance', '.', '--run', runId]); assert.match(settled.stdout, /"stage": "batch-settled"/, said(settled)); }
+  for (const [file, text] of kept) writeFileSync(join(f.root, file), text);
+  back(f, runId); const sealed = f.read(settlement(runId)), ledger = f.ledger();
+  const done = pasted(f, line); assert.match(done.stdout, /abort +done now/, said(done)); for (const file of ROOT_FILES) assert.equal(has(f, file), false, file);
+  assert.deepEqual(changed(f), ['src/list/a.js'], 'the work is still in the tree'); assert.equal(f.read(settlement(runId)), sealed); assert.equal(f.ledger(), ledger); assert.deepEqual(readdirSync(join(f.root, 'batches')), [runId]); assert.equal(has(f, `${archive}/abandoned.json`), true);
+  const again = pasted(f, line); assert.doesNotMatch(again.stdout, /The work of each ticket is in its patch/, said(again)); assert.match(again.stdout, /T-1[^\n]*still in the product work tree/); assert.deepEqual(changed(f), ['src/list/a.js']);
+  const [save] = linesIn(again, ' left '); assert.equal(pasted(f, save).status, 0); assert.deepEqual(changed(f), [], 'the left the PM types saves it');
+  assert.match(pasted(f, line).stdout, /The work of each ticket is in its patch/);
+});
+
+test('with more held tickets than the stop shows, it gives the count of those left out and the path of the record that holds them all', async t => {
+  const { f, runId } = await noneLeft(t), file = 'rw-batch-resolution.json';
+  reseal(f, file, record => ({ ...record, removed: Array.from({ length: 14 }, (_, i) => ({ ...record.removed[0], ticket: `T-${i + 1}` })) }));
+  const stop = finish(f, runId), text = bounded(stop), shown = text.match(/^ +held T-/gm).length;
+  assert.ok(shown > 0 && shown < 14, text); assert.match(text, new RegExp(`and ${14 - shown} more line\\(s\\) in the record`)); assert.match(text, new RegExp(`Read the record: \\S*${file}`)); assert.equal(linesIn(stop, ' finish ').length, 1);
+});
+
+test('a follower held with an owner that has no commit of its own is shown with the verdict on that owner', async t => {
+  const tickets = [ticket('T-1', ['src/list/a.js']), ticket('T-2', ['src/list/b.js', 'src/list/a.js'], { sharedPaths: ['src/list/a.js'], dependsOn: ['T-1'] })];
+  const { f, runId } = await ready(t, { tickets }), high = finish(f, runId, '--review', `code=${answered(f, HIGH('T-1'))}`), stop = finish(f, runId, ...pastsIn(high));
+  assert.match(stop.stdout, /STOPPED at resolve \(none-left\)/, said(stop)); assert.match(stop.stdout, /held T-2 \(dependency-held on T-1 \(rejected, no commit of its own\)\)/);
 });

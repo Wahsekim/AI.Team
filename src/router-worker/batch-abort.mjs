@@ -35,9 +35,11 @@ function finishArchived(instance, record, closed) {
   return note;
 }
 
+function lastUnsaved(instance, productRoot) { try { return unsavedIn({ instance, productRoot }); } catch { return { tickets: [] }; } }
+
 // The way to the work of a batch an earlier abort archived: with its run id while that work is still in the product work tree.
 function noBatch(instance, productRoot) {
-  let last = { tickets: [] }; try { last = unsavedIn({ instance, productRoot }); } catch { /* the bare command */ }
+  const last = lastUnsaved(instance, productRoot);
   return `There is no batch to abort. ${last.tickets.length ? `Work of batch ${last.runId}, which abort archived, is still in the product work tree. Save it with: ${LEFT_COMMAND} --run ${last.runId}` : `The work an archived batch left in the product work tree is saved with: ${LEFT_COMMAND}`}`;
 }
 
@@ -114,6 +116,11 @@ export function abortBatch({ teamRoot, instanceRoot, notClosed, testOnlyBase }) 
       return { ...note, digest: digest(note), ...(disposal.length ? { disposal } : {}) };
     }
     if (!(exists(join(instance, BATCH_FILE)) || ours || open)) need(false, noBatch(instance, productRoot));
+    // The lock of a command that died with no batch open, as a left does: with work still to save, freeing the lock is all there is to end.
+    if (ours && held.lease.commandPid !== undefined && !open && !exists(join(instance, BATCH_FILE)) && lastUnsaved(instance, productRoot).tickets.length) {
+      const released = releaseLease({ productRoot, lease: held.lease.digest }); need(!released.errors, `The lock could not be released: ${released.errors?.[0]?.reason}`);
+      need(false, `The lock a command of this team left when it died was released. ${noBatch(instance, productRoot)}`);
+    }
     // A review between batches ends here only when no batch, nor a before that died, stands over it.
     if (open) closeBoundary({ teamRoot: instance, periodic: !exists(join(instance, BATCH_FILE)) && !ours });
     const beside = leftOpen(instance);

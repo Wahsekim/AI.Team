@@ -121,6 +121,8 @@ const onFailure = (o, next) => ({ s, step, ran, conflict }) => {
   return null;
 };
 
+const abortedSaid = ({ inTree }) => `nothing was committed. ${inTree === null ? 'Whether work of a ticket is still in the product work tree could not be read. To save what is there:'
+  : inTree.length ? `${inTree.join(', ')}: work still in the product work tree. To save it as a patch per ticket:` : 'The work of each ticket is in its patch. To print the patches and their resumes again:'}`;
 function yoursOf(s, o, warned) {
   const root = shellWord(shown(o.root)), line = (command, rest) => `  ${typed(['rw-batch.mjs', command])} --instance ${root} --run ${s.runId}${rest}`;
   const commit = s.commit.record, { upkeep } = s.settlement.record, last = s.delivery.record?.state;
@@ -130,7 +132,7 @@ function yoursOf(s, o, warned) {
     : [`push ${commit.branch} if the owner approved it, git fetch, then:`, `  ${lineOf(s, o, o.past, ' --pushed "<remote>/<branch>"')}`];
   return [...(warned.length ? ['what commit warned of:', ...warned.map(text => `  ${text}`)] : []), ...escalatedLine(s, o), ...concernsLeft(o.root, s.runId), ...(entries.length ? [`lifecycle entries of reviewer calls that are not closed (lifecycle-entry.mjs): ${entries.join(', ')}`] : []),
     ...(unwritten.length ? ['lifecycle entries of external answers the kit has not written:', ...unwritten.map(line => `  ${line}`)] : []),
-    ...(commit?.left.length ? [`${commit.left.length} path(s) are left in the work tree:`, line('left', '')] : s.aborted ? ['nothing was committed. The work of each ticket is in its patch. To print the patches and their resumes again:', line('left', '')] : []),
+    ...(commit?.left.length ? [`${commit.left.length} path(s) are left in the work tree:`, line('left', '')] : s.aborted ? [abortedSaid(s), line('left', '')] : []),
     ...(next.length ? ['upkeep:', ...within(next, 6, 2000)] : []), ...deliver];
 }
 

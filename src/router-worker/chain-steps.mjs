@@ -5,6 +5,7 @@ import { KitError } from './kit-error.mjs';
 import { digest as digestOf } from '../loop/contracts.mjs';
 import { declinedIn } from './owner-step.mjs';
 import { decidedIn } from './output-sizes.mjs';
+import { HELD_FOR_OWNER } from './held-reasons.mjs';
 import { short } from './chain-summary.mjs';
 import { wordsConflict } from '../loop/monitoring-attestation.mjs';
 
@@ -97,6 +98,11 @@ function settleStop(s) {
 
 const reviewing = s => !s.aborted;
 const delivering = s => s.committed !== 0;
+// A ticket that is waited on and has no commit of its own is in no list of the resolution: the verdict that held it, by its id.
+const ownersOf = ({ waitsOn = [] }, { removed }, reviews) => Object.fromEntries(waitsOn.filter(id => !removed.some(entry => entry.ticket === id)).flatMap(id => {
+  const found = Object.values(reviews).flatMap(review => review.verdict?.tickets ?? []).find(item => item.id === id && [HELD_FOR_OWNER, 'rejected'].includes(item.verdict));
+  return found ? [[id, found.verdict]] : [];
+}));
 const lastIn = (s, states) => read(s.delivery) && states.includes(s.delivery.record.state);
 const deliver = (s, o, state, ...rest) => batch('deliver', o, '--run', s.runId, '--state', state, ...rest, '--after', afterOf(read(s.delivery) ? s.delivery.record : null));
 const pushesAgain = (s, o) => o.pushed !== undefined && lastIn(s, ['pipeline-failed']);
@@ -118,8 +124,8 @@ const STEPS = Object.freeze([
   reviewer => rootStep({ name: `review-${reviewer}`, reviewer, command: 'finish', runbook: 5, applies: reviewing, argv: (s, o) => batch('review', o, '--reviewer', reviewer, '--agent', o.agents[reviewer]),
     done: s => read(s.reviews[reviewer]) && judged(s.reviews[reviewer]), stop: (s, o) => reviewStop(s.reviews[reviewer], o), ended: resolved, show: [`reviews.${reviewer}.verdict.attempt`, `reviews.${reviewer}.verdict.tickets`] }),
   rootStep({ name: 'resolve', command: 'finish', runbook: 5, applies: s => reviewing(s) && s.flagged !== false, argv: (s, o) => batch('resolve', o, '--read', s.verdictsRead ?? 'unreadable'), done: s => read(s.resolution),
-    stop: ({ resolution, escalations }) => read(resolution) && resolution.record.removed.length
-      ? { why: resolution.record.commits.length ? 'held' : 'none-left', digest: resolution.record.digest, show: { held: resolution.record.removed.map(entry => ({ ...entry, escalations: escalations.filter(({ ticket }) => ticket === entry.ticket).map(({ id }) => id) })), commits: resolution.record.commits } } : null, ended: archived,
+    stop: ({ resolution, escalations, reviews }) => read(resolution) && resolution.record.removed.length
+      ? { why: resolution.record.commits.length ? 'held' : 'none-left', digest: resolution.record.digest, show: { held: resolution.record.removed.map(entry => ({ ...entry, owners: ownersOf(entry, resolution.record, reviews), escalations: escalations.filter(({ ticket }) => ticket === entry.ticket).map(({ id }) => id) })), commits: resolution.record.commits } } : null, ended: archived,
     show: ['resolution.record.removed', 'resolution.record.commits', 'resolution.record.failedAtBrief'] }),
   // `inRoot` once aborted: an abort that died while it cleared the team's root.
   rootStep({ name: 'abort', command: 'finish', runbook: 6, only: s => s.aborted ? s.inRoot || noneLeft(s) : noneLeft(s) && !read(s.commit), argv: (s, o) => batch('abort', o), done: s => s.aborted && !s.inRoot }),

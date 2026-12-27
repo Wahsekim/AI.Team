@@ -71,7 +71,7 @@ const REASONS = {
   tickets: ({ id, item, finding, findings = [] }) => findings.length
     ? findings.map(entry => `${entry.id} HIGH ${entry.rule} ${entry.file}:${entry.line} ${JSON.stringify(entry.summary)}`) : item === 'AMBER' ? [`${id} AMBER ${JSON.stringify(finding)}`] : [],
   unchecked: ({ id, notChecked }) => [`${id} AMBER with ${notChecked?.length ? `rule(s) not checked: ${notChecked.join(', ')}` : 'no text of its concern on record: read the report'}. --pass-amber does not pass it`],
-  held: ({ ticket, reason, waitsOn, escalations, patch }) => [`held ${ticket} (${reason}${waitsOn ? ` on ${waitsOn.join(', ')}` : ''}${escalations.length ? `; escalated as ${escalations.join(', ')}` : ''}): ${patch}`],
+  held: ({ ticket, reason, waitsOn, owners, escalations, patch }) => [`held ${ticket} (${reason}${waitsOn ? ` on ${waitsOn.map(id => owners[id] ? `${id} (${owners[id]}, no commit of its own)` : id).join(', ')}` : ''}${escalations.length ? `; escalated as ${escalations.join(', ')}` : ''}): ${patch}`],
   commits: () => [],
 };
 export const reasons = stop => Object.entries(stop.show)
