@@ -7,8 +7,14 @@ import { available, derived, isTime, unavailable } from './model.mjs'
 
 const REVIEW = new Map([
   ['second-rejection', { title: tk => `Review rejected ${tk} again`, said: 'was rejected' }],
+  ['third-rejection', { title: (tk, runs) => `Review rejected ${tk} in ${runs.length} batches`, said: 'was rejected' }],
   ['review-not-obtained-again', { title: tk => `${tk} could not be reviewed again`, said: 'could not be reviewed' }],
   ['repeated-adverse', { title: tk => `${tk} was rejected or could not be reviewed again`, said: 'was rejected or could not be reviewed' }],
+])
+// What a ticket used up; its escalation names no paths.
+const SPENT = new Map([
+  ['attempts-exhausted', ({ tk, runs }) => `${tk} ran ${runs.length} times without a commit`],
+  ['tokens-exhausted', ({ tk, entry }) => `${tk} spent ${say(entry.spentTokens)} tokens without a commit`],
 ])
 const LIFT = 'The kit does not plan it again until you have read the escalation and lifted the block.'
 const list = new Intl.ListFormat('en-GB', { type: 'conjunction' })
@@ -21,15 +27,14 @@ const word = id => (/^[\w.-]+$/.test(id) ? id : `'${id.replaceAll("'", "'\\''")}
 
 function todo({ number, entry }) {
   const id = String(entry.id), tk = String(entry.ticket), runs = Array.isArray(entry.runIds) ? entry.runIds.filter(named).map(String) : [], batches = runs.length ? ` in batches ${list.format(runs)}` : ''
-  const spent = entry.kind === 'attempts-exhausted', review = REVIEW.get(entry.kind) ?? { title: () => `${tk} was escalated`, said: 'was escalated' }
-  const ran = `${tk} ran ${runs.length} times without a commit`
+  const spent = SPENT.get(entry.kind)?.({ tk, runs, entry }), review = REVIEW.get(entry.kind) ?? { title: () => `${tk} was escalated`, said: 'was escalated' }
   const findings = Array.isArray(entry.findings) ? entry.findings.filter(item => item && typeof item === 'object') : [], found = findings.filter(item => text(item.finding))
   // A ticket that resumed saved work carries the findings of the ticket it resumed.
   const before = [...new Set(findings.filter(item => named(item.ticket)).map(item => String(item.ticket)).filter(other => other.toLowerCase() !== tk.toLowerCase()))]
   return {
     id: `E${number}`, kind: 'escalation',
-    title: spent ? ran : review.title(tk),
-    why: `${spent ? ran : `${tk}${before.length ? ` (resuming the work of ${list.format(before)})` : ''} ${review.said}`}${batches}. ${LIFT}`,
+    title: spent ?? review.title(tk, runs),
+    why: `${spent ?? `${tk}${before.length ? ` (resuming the work of ${list.format(before)})` : ''} ${review.said}`}${batches}. ${LIFT}`,
     blocks: [{ note: `${tk} in later batches` }, { note: spent ? 'Tickets that continue its work or depend on it' : 'Tickets that share its files or depend on it' }],
     steps: [
       { text: found.length ? 'Read what the reviewers found, below.' : `Read the line of ${id} in pm-decisions.md.` },

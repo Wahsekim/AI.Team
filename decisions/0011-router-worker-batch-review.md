@@ -649,3 +649,30 @@ review takes few calls. A review under the limit stays one call.
 removed: the snapshot shows only the result of that ticket.
 
 ADR 0012 has the matching amendment.
+
+## Amendment of 2026-12-27: a new finding is not a second rejection
+
+Status: Accepted. The owner decided in session on 2026-12-27.
+
+Decision 16 sends every ticket rejected a second time to the owner. A second
+review that finds something new, which the author accepts, needs no decision of
+the owner. Two rejections in two batches now go to the owner only when the
+author objected to a finding in either batch, or when a finding of the second
+batch has the same rule and the same file as one of the first, whichever
+reviewer raised it. A rejection with no kept findings, from before they were
+recorded, proves neither and goes to the owner as before.
+
+Two bounds replace what the narrower rule no longer stops:
+
+- **Three review rounds.** The third rejection of a ticket goes to the owner,
+  whatever its cause. A round is a batch. Its kind is `third-rejection`, or
+  `repeated-adverse` when a review of the ticket was also not obtained or held
+  for the owner.
+- **A token bound.** A ticket whose settled tokens, summed over its runs without
+  a commit, pass twice `authorizationPerTicket` goes to the owner at the next
+  `before`. The runs are those the cap of three runs counts. While this
+  escalation, or the one of that cap, is open, a ticket that continues the
+  work under a new id is blocked too.
+
+What a review escalation blocks and how it is lifted do not change, nor does decision
+17 or the rule for one rejection and one review not obtained.

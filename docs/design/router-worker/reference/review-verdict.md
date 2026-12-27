@@ -212,9 +212,17 @@ offline on transcript fixtures.
   of 2026-11-26, "a rejection counts with the work it resumes"). Paths count for
   nothing: a line written with `paths` and no `resumedFrom` counts by its id
   only. A ticket with adverse outcomes in
-  two distinct batches is escalated, whether they are two rejections, two
-  reviews not obtained, or one of each (PM decision of 2026-11-22): `{id:
-  "ESC-<ticket>-<run>", kind: "second-rejection"|"review-not-obtained-again"|"repeated-adverse",
+  two distinct batches is escalated when they are two
+  reviews not obtained, or one of each (PM decision of 2026-11-22). Two
+  rejections are escalated (owner rule of 2026-12-27) when a finding of either
+  batch was contested, when the second batch repeats a finding of the first
+  (the same rule and the same file, compared as a path under the product root
+  without a trailing `:<line>`), or when a rejection has no line in
+  `reviews/findings.jsonl`, as before findings were kept. Otherwise the ticket
+  is held and may be filed again. A third rejection is always escalated, as
+  `third-rejection`, or as `repeated-adverse` when a review of the ticket was
+  also not obtained or held for the owner: `{id:
+  "ESC-<ticket>-<run>", kind: "second-rejection"|"third-rejection"|"review-not-obtained-again"|"repeated-adverse",
   ticket, reviewer, runIds, paths, findings: [{ticket, runId, reviewer, outcome,
   finding}], at}` (`paths`: the paths the ticket changed in that batch, which
   are the paths of its held patch; `findings` name each line counted, under
@@ -222,7 +230,8 @@ offline on transcript fixtures.
   which names the other ids (`ticket <id> (resuming the work of <other id>)`), and
   the verdict's `escalated` list. Two reviewers rejecting the same ticket in one
   batch count once. A ticket whose runs without a commit reach the cap is escalated by
-  `before` with the kind `attempts-exhausted` (see "Earlier runs of a ticket").
+  `before` with the kind `attempts-exhausted`, and one whose settled runs spent
+  too much with `tokens-exhausted` (see "Earlier runs of a ticket").
 - **What an escalation blocks** (owner rule of 2026-11-20: report to the human,
   block what is related, replan the rest). "before" refuses a batch that holds
   the escalated ticket, a ticket whose paths overlap the escalated ticket's
@@ -231,7 +240,10 @@ offline on transcript fixtures.
   or an archived one. Every other batch opens. A ticket that depends on an
   archived ticket whose paths overlap the escalated ticket's paths is not
   blocked: the archived ticket was committed after its own review, and only
-  the tickets of the batch are compared by path.
+  the tickets of the batch are compared by path. An open `attempts-exhausted`
+  or `tokens-exhausted` escalation also blocks a ticket that continues the work
+  of one of its `tickets` by `continues`, directly or through others. A review
+  escalation does not follow `continues`.
 - **The owner lifts an escalation** with `node kit/scripts/team-mode.mjs
   acknowledge <escalation id> --instance <instance-root>`, confirmed like a
   limit change by typing the code at an interactive terminal: a call that does
@@ -282,11 +294,12 @@ is not yet shown by a live run.
 - **Finalization.** One step a restart finishes: the intent (the final
   tickets, each finding's result) is written into the state record; then
   the history, each part skipping what is already there:
-  `reviews/tickets.jsonl` (outcome `rejected` or `held-for-owner`),
   `reviews/findings.jsonl` (one line per HIGH finding: its identity, rule,
   file, line and result, with `rationale: {summary, reason?, transcript?}`
   when `escalated`, and also with `contested: "kept"|"unanswered"` when the PM
-  accepted a contested one), an owner to-do per escalated finding in
+  accepted a contested one), `reviews/tickets.jsonl` (outcome `rejected` or
+  `held-for-owner`; after the findings, so no rejection stands without its
+  finding lines), an owner to-do per escalated finding in
   `owner-todo.json`, and the ledger line `REVIEW <run> <reviewer> FINAL
   (<event>)`; then the final verdict entry and the state `final`, together.
   The final entry has `finalizes: <event>` and is no reviewer call of its own

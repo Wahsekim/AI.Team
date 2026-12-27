@@ -546,8 +546,10 @@ name item numbers do not hold after that renumbering: write them without.
 
 ### Escalations
 
-One kind of to-do needs no PM. When a ticket is escalated (rejected or not
-reviewed in a second batch, or run three times without a commit), the kit
+One kind of to-do needs no PM. When a ticket is escalated (not reviewed in a
+second batch, rejected again after an objection or for the same finding,
+rejected in a third batch, or run three times or over twice its token
+authorization without a commit), the kit
 writes it to `reviews/escalations.jsonl` and plans the ticket again only after
 the owner lifts the block at a terminal. The dashboard lists every open
 escalation as a to-do with a lock, in the order described under "Lock, order

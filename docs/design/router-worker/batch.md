@@ -151,7 +151,7 @@ in `BATCH.json` or in the product. Some name someone else's step:
 | `PERIODIC_REVIEW_DUE` | the periodic review below, then `before` again |
 | `LIMITS_NOT_BOUND`, a verification command not confirmed | the owner, with `team-mode.mjs limits` at a terminal |
 | `TICKET_ESCALATED` | the owner acknowledges the escalation, or the batch leaves out the blocked tickets |
-| `TICKET_ATTEMPTS_EXHAUSTED` | report the escalation to the owner and leave the ticket out; once the owner acknowledges it, it may run again with a replan |
+| `TICKET_ATTEMPTS_EXHAUSTED`, or `TICKET_TOKENS_EXHAUSTED`: its settled runs spent over twice `authorizationPerTicket` | report the escalation to the owner and leave the ticket out; once the owner acknowledges it, it may run again with a replan |
 | this team's lock with no batch open | `abort` |
 
 The list: [Refusals](batch-reference.md#refusals-batch_refused) and
@@ -238,7 +238,9 @@ ticket is still to be committed. Exit 2 when a ticket is held. Then
 `commit`, which commits what the resolution kept; or `abort` when every commit
 is held.
 
-A ticket rejected, or not obtained, in two batches is escalated to the owner.
+A ticket not obtained in two batches is escalated to the owner. So is one
+rejected in two, when the PM objected to a finding or the second batch repeats
+one (same rule, same file), and any ticket at its third rejection.
 "before" then refuses the tickets it blocks until the owner runs
 `node kit/scripts/team-mode.mjs acknowledge <escalation id> --instance .` at a
 terminal.

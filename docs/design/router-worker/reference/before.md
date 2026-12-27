@@ -123,7 +123,8 @@ budget per ticket. Those come from the team.
    are then read again: with the lock held, no mode switch and no change of
    limits can run. Each ticket's `resume` patch is checked, and its earlier
    runs are counted (below): a ticket at the cap is escalated and refused with
-   `TICKET_ATTEMPTS_EXHAUSTED`, and a ticket that ran before needs a `replan`.
+   `TICKET_ATTEMPTS_EXHAUSTED`, one over the token bound with
+   `TICKET_TOKENS_EXHAUSTED`, and a ticket that ran before needs a `replan`.
 5. **The engine's arguments are built and frozen**:
 
    | Argument | Value |
@@ -373,9 +374,10 @@ of its batch, and escalated: `{id: "ESC-<ticket>-exhausted-<latest run>", kind:
 `reviews/escalations.jsonl` and an `ESCALATED` ledger line, where `<ticket>` is
 the ticket's id in its latest run and `tickets` every id its runs were filed
 under. Until the owner runs `team-mode.mjs acknowledge <id>` the ticket is
-refused under each of those ids, and so is a ticket that depends on one of them
-(`TICKET_ESCALATED`); a new id that continues it or resumes its saved patch is
-refused with the same escalation (`TICKET_ATTEMPTS_EXHAUSTED`). The escalation
+refused under each of those ids, and so is a ticket that depends on one of
+them, a new id that resumes its saved patch, and a new id that names one of
+them in `continues`, directly or through other tickets (`TICKET_ESCALATED`). A
+link an id froze before the kit committed it is not followed. The escalation
 is written when the spent ticket is next filed, not when its third run ends. The
 escalation names no paths: a ticket that only shares a file goes on, unlike a
 review escalation. Once it is acknowledged the ticket may be filed again, with
@@ -383,6 +385,16 @@ a `replan`, and its next run without a commit escalates it again under a new
 id.
 The cap is a constant of the kit, not a limit of `profiles/team-mode.json`;
 the attempts inside one engine run (`attemptsPerTicket`) are another count.
+
+**The token bound** (owner rule of 2026-12-27). The same earlier runs are summed
+by the `spentTokens` their settlements hold for the ticket. A sum over twice the
+`authorizationPerTicket` in force is refused with `TICKET_TOKENS_EXHAUSTED` and
+escalated as the cap is, with the id `ESC-<ticket>-tokens-<latest run>`, the kind
+`tokens-exhausted`, and the sum and the bound as `spentTokens` and
+`boundTokens`. A run marked not metered counts for nothing and is named as such.
+Reviewer calls are not in the sum. A ticket at both limits gets both
+escalations at once. The factor of two is a constant of the kit.
+
 Each archive's batch record is read once, its `after.json`, `commit.json` and
 `commits.json` once each, with no Git call; the digest of saved patches is read
 only for a `resume` outside `left/` and `reviews/held/`.
