@@ -336,6 +336,29 @@ test('the page shows one table row per reviewer and kind, inside the section on 
   assert.doesNotMatch(tableOf(html), /Infinity|NaN|undefined|null/)
 })
 
+const concern = (inst, runId, ticket, outcome = 'passed', more = {}) => addLine(inst, 'amber-concerns', 'amber-concern', { runId, reviewer: 'code', ticket, finding: `the name in ${ticket} is <unclear>`, outcome, ...more })
+const concernsOf = html => [...html.matchAll(/<tr data-concern>([^]*?)<\/tr>/g)].map(match => [...match[1].matchAll(/<t[hd][^>]*>([^]*?)<\/t[hd]>/g)].map(cell => cell[1]))
+
+test('the AMBER concerns a batch passed are listed beside the reviewer table until the PM decided on them', () => {
+  const inst = instance()
+  addRun(inst, 'rw-y-1', { reviewCalls: [metered('code', 1, 30000)], entries: reviewed('code', 1, [item('T-1')]) })
+  concern(inst, 'rw-y-1', 'T-1'); concern(inst, 'rw-y-1', 'T-2'); concern(inst, 'rw-y-2', 'T-3', 'passed', { reviewer: 'security' }); concern(inst, 'rw-y-1', 'T-2', 'declined', { reason: 'fine as it is' })
+  const html = page(inst)
+  assert.deepEqual(concernsOf(html), [['rw-y-1', 'T-1', 'Code', 'the name in T-1 is &lt;unclear&gt;'], ['rw-y-2', 'T-3', 'Security', 'the name in T-3 is &lt;unclear&gt;']])
+  assert.deepEqual(collect(inst, OPTS).todos, collect(instance(), OPTS).todos, 'they are the PM\'s, no owner to-do')
+  concern(inst, 'rw-y-1', 'T-1', 'acted'); concern(inst, 'rw-y-2', 'T-3', 'acted', { reviewer: 'security' })
+  assert.deepEqual(concernsOf(page(inst)), [])
+})
+
+test('a changed record of concerns is named, and the reviewer table is still drawn', () => {
+  const inst = instance()
+  addRun(inst, 'rw-y-1', { reviewCalls: [metered('code', 1, 30000)], entries: reviewed('code', 1, [item('T-1')]) })
+  mkdirSync(join(inst, 'reviews'), { recursive: true }); writeFileSync(join(inst, 'reviews', 'amber-concerns.jsonl'), '{"stage":"amber-concern"}\n')
+  const html = page(inst)
+  assert.equal(cellsOf(html).length, 1)
+  assert.match(tableOf(html), /Not counted:[^<]*reviews\/amber-concerns\.jsonl/)
+})
+
 test('an instance with no review recorded has no table', () => {
   assert.doesNotMatch(page(instance()), /<div class="review-yield"/)
 })

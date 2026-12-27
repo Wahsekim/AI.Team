@@ -108,7 +108,8 @@ offline on transcript fixtures.
   different results, or a ticket listed more than once with different
   verdicts, is refused. Any gap refuses the report. A failed rule rejects the
   ticket; `AMBER` does not (the ticket is committed and the PM decides what to
-  do with the concern, kept as `finding`). A single `not-checked` is
+  do with the concern, kept as `finding`; one that `--pass-amber` passed stays
+  listed until then: [The chained commands](after.md#the-chained-commands)). A single `not-checked` is
   recorded in the verdict and the ledger.
 - **Report schema 2** (ADR 0012, decisions 1 to 3). The batch review's report
   has `schemaVersion: 2`; the periodic review, the outside review and the scan
@@ -451,7 +452,7 @@ again after, since it may then finish a second answer that a stopped command
 left half done. When a verdict came or changed
 meanwhile, `resolve` exits 2 and names the reviewer when it can. No ticket is
 taken out and no resolution is written, so a `HIGH` can still be contested and
-an `AMBER` still stops `finish`. Only when the second
+an `AMBER` still stops `finish` without `--pass-amber`. Only when the second
 comparison refuses are the verdicts the caller read already final. A batch already
 resolved returns its record, whatever the value. Without `--read` nothing is
 compared.

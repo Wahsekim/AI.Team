@@ -22,7 +22,8 @@
 //     openedAt, tickets, passed, commits are null when the record that holds them cannot be read, or the batch cannot be shown (contain.mjs)
 //   instanceTokens: Field<number>        settled input+cache_creation over every batch, one per runId
 //   firstScreen: FirstScreen          five figures over the archived business runs (first-screen.mjs)
-//   reviewYield: { rows: YieldRow[], problems: path[] }   what each reviewer costs (review-yield.mjs); problems: records left out
+//   reviewYield: { rows: YieldRow[], problems: path[], concerns?: { runId, ticket, reviewer, finding }[] }   what each reviewer costs (review-yield.mjs); problems: records left out;
+//                                          concerns: the AMBER concerns passed and not decided (amber-concerns.mjs)
 //   attended: Field<{ afterBatch: boolean, entries: [{ number, title, ticket, status }] }>   lifecycle entries after the last BATCH block
 //   todos:    Field<Todo[]>             open owner to-dos, oldest first (todo.mjs); with leftOut: string[] when items could not be read, why for each
 //   escalations: Field<Todo[]>          open escalations as owner to-dos, oldest first (escalated.mjs)

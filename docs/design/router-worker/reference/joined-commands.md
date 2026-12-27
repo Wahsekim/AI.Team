@@ -53,7 +53,8 @@ lifecycle entry of each internal reviewer call stays yours to close. Use the lin
 you run the steps by hand.
 
 **After reading every verdict**, when no ticket is rejected, you object to
-nothing, you have decided on each `AMBER`, and the latest brief of each
+nothing, you have decided on each `AMBER` that `close --pass-amber` did not
+pass, and the latest brief of each
 reviewer came without that notice:
 
 ```sh

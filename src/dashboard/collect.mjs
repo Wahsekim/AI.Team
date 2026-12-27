@@ -19,6 +19,7 @@ import { readArchive, trusted } from '../router-worker/measures.mjs'
 import { intact } from '../router-worker/batch-record.mjs'
 import { linesByKind } from '../router-worker/review-periodic.mjs'
 import { decisionsOf, DECISIONS_FILE } from '../router-worker/scan-decisions.mjs'
+import { openConcerns, CONCERNS_FILE } from '../router-worker/amber-concerns.mjs'
 import { batchStatus, readOpenBatch } from '../router-worker/batch-status.mjs'
 import { deliveryOf as deliveryRecord, DELIVERY_FILE, STATES } from '../router-worker/batch-deliver.mjs'
 import { FINDINGS_FILE, readFindings } from '../findings/record.mjs'
@@ -422,15 +423,17 @@ function reviewedRun(inst, archived, report) {
 }
 
 function readReviewYield(inst, report) {
-  let decided = null
+  let decided = null, concerns = null
   try { decided = decisionsOf(inst) } catch { /* named in problems */ }
+  try { concerns = openConcerns(inst).map(({ runId, ticket, reviewer, finding }) => ({ runId, ticket, reviewer, finding })) } catch { /* named in problems */ }
   const runs = readArchive(inst).flatMap(run => reviewedRun(inst, run, report))
   const lines = []
   // Each line is tried against a time that sorts, so the file that holds a bad one is named; then all together, as the table takes them.
   const between = linesByKind(inst).map(found => (found.problem ? found : contain(report, found.file, () => { for (const line of found.lines) drawnReviews([], [{ ...line, at: '' }, line], decided); drawnReviews([], [...lines, ...found.lines], decided); lines.push(...found.lines); return found }, problem => ({ file: found.file, problem }))))
   return {
     rows: yieldRows({ runs: runs.filter(run => !run.problem), lines, decided }),
-    problems: [...runs.filter(run => run.problem).map(run => run.problem), ...between.filter(found => found.problem).map(found => found.file), ...(decided ? [] : [DECISIONS_FILE])],
+    problems: [...runs.filter(run => run.problem).map(run => run.problem), ...between.filter(found => found.problem).map(found => found.file), ...(decided ? [] : [DECISIONS_FILE]), ...(concerns ? [] : [CONCERNS_FILE])],
+    concerns: concerns ?? [],
   }
 }
 

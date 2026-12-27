@@ -8,8 +8,8 @@ do in the case at hand: do it.
 ```sh
 node kit/scripts/rw-batch.mjs before BATCH.json --instance . [--start-as-is] --receipt
 node kit/scripts/rw-batch.mjs after RESULT.json --instance . --receipt
-node kit/scripts/rw-batch.mjs close RESULT.json --instance . --observer "<who>" --coverage <coverage> [--past <stop>]
-node kit/scripts/rw-batch.mjs finish --run <run id> --instance . --session <session-dir> --review R=<agent id> [--past <stop>]
+node kit/scripts/rw-batch.mjs close RESULT.json --instance . --observer "<who>" --coverage <coverage> [--pass-amber] [--past <stop>]
+node kit/scripts/rw-batch.mjs finish --run <run id> --instance . --session <session-dir> --review R=<agent id> [--pass-amber] [--past <stop>]
 node kit/scripts/rw-batch.mjs settle METER.json --instance . [--run <run id>] --receipt
 node kit/scripts/rw-batch.mjs settle --not-metered "<reason>" --instance . [--run <run id>]
 node kit/scripts/rw-batch.mjs review-brief --reviewer R --instance . [--ticket <id> ...]
@@ -49,7 +49,8 @@ ticket's work still in the tree (`left`), a stop (`close`, `finish`). No model, 
 
 **Fewer turns.** `close` runs steps 3, 4 and step 5's briefs and ends
 with the prompts. `finish` runs from the verdicts to step 7 and records step
-10; a failed pipeline stops it until a new push or pass. Both stop where you
+10; a failed pipeline stops it until a new push or pass. In a count-directed
+run give both `--pass-amber`: an `AMBER` then does not stop them. Both stop where you
 decide: [The chained commands](batch-reference.md#the-chained-commands). Join
 others only by [Joined commands](batch-reference.md#joined-commands). Read
 both before step 3. Nothing may follow `after` or `review` in a call.
@@ -226,7 +227,9 @@ that `after` names:
    review as not obtained; for `code`, that holds the batch.
 
 A failed rule rejects the ticket. `AMBER` does not: the ticket is committed
-and the PM decides what to do with the concern. `--ticket <id>` (quote
+and the PM decides what to do with the concern. One that `--pass-amber` passed
+stays listed until `amber-decide`. An `AMBER` ticket with a rule not checked
+still stops. `--ticket <id>` (quote
 an id with `#` for the shell: `--ticket '#12'`) adds an elective review of
 a ticket that passed with changes; it binds like a required one.
 

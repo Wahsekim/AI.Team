@@ -144,6 +144,11 @@ export const STRINGS = {
       atLeast: 'at least',
       upheld: 'Upheld: a blocking finding the PM accepted or that rejected its ticket, or a scan candidate the PM queued. A finding sent to the owner has an unknown outcome and is left out of the ratio, so a reviewer with contested findings can look more expensive than it is.',
       externalUnit: 'External rows count the provider\'s own tokens, input + output. They do not compare with the other rows.',
+      concerns: {
+        title: n => `${n} AMBER concern${n === 1 ? '' : 's'} passed without a stop, not decided by the PM`,
+        columns: ['Batch', 'Ticket', 'Reviewer', 'Finding'],
+        note: 'An AMBER concern fails no rule and holds no ticket. The PM acts on it or declines it, and it then leaves this list.',
+      },
       problems: files => `Not counted: ${files} (changed, or not readable).`,
     },
   },
