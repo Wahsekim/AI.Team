@@ -281,7 +281,8 @@ test('Abort archives a call a dead kit left unsettled as it is, and the settleme
   assert.ok(!existsSync(join(r.f.root, 'reviews.json')) && !existsSync(join(r.f.root, 'batches', r.open.runId, 'reviews.json')), 'no verdict was ever recorded');
   assert.deepEqual([paths.snapshot, paths.userHome, paths.tmp, paths.place].filter(existsSync), [], 'the abort disposes of the whole place');
   assert.equal(r.s.callsOf().length, 1);
-  // That batch has no verdict and is never settled; a committed one carrying the same record is.
+  const given = ok(r.settle(r.engine()));
+  assert.deepEqual([given.reviews, given.external.calls], [[], [{ reviewer: 'security', attempt: 1, call: 'first', outcome: 'stopped', usage: UNAVAILABLE_USAGE }]]);
   const c = await committedExternal(t);
   rewrite(c, state => ({ ...state, calls: { ...state.calls, 'architect-1-first': left.calls['security-1-first'] } }));
   const settled = ok(c.settle(c.engine()));
