@@ -81,7 +81,7 @@ test('abort is refused while the after that claimed the batch runs; the claim of
   assert.match(abortBatch(f.common).errors?.[0]?.reason, new RegExp(`after of this batch is still running \\(process ${sleeper.pid}\\)`));
   assert.equal(readLease({ productRoot: f.product }).lease.digest, open.lease, 'the batch keeps its lock');
   // The after died while it set a ticket's work aside: its patch is on disk, and its records name it nowhere.
-  await stop(sleeper);
+  await stop(sleeper); git(f.product, 'clean', '-qfd');
   const patch = `left/${open.runId}/US-03.patch`;
   mkdirSync(join(f.root, 'left', open.runId), { recursive: true }); writeFileSync(join(f.root, patch), 'saved by the after that died\n');
   const aborted = abortBatch(f.common);

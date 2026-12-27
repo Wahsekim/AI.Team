@@ -87,7 +87,7 @@ export function saveLeftWork({ teamRoot, instanceRoot, runId }) {
     const profile = readJSON(join(instance, MODE_FILE)); productRoot = profile?.spec?.project?.productRoot;
     need(profile?.mode === 'router-worker' && profile.status === 'live' && typeof productRoot === 'string', 'The team is not live in Router/Worker mode');
     need(!exists(join(instance, JOURNAL)), 'A mode switch was interrupted; roll it back first with: team-mode.mjs switch recover --instance <instance-root>');
-    need(!exists(join(instance, BATCH_FILE)) && !exists(join(instance, AFTER_FILE)), `A batch is open (${BATCH_FILE}): left saves the work of an archived batch. Commit this one, or archive it with: rw-batch.mjs abort --instance <instance-root>, then run left`);
+    need(!exists(join(instance, BATCH_FILE)) && !exists(join(instance, AFTER_FILE)), `A batch is open (${BATCH_FILE}): left saves the work of an archived batch. Commit this one, or archive it with: rw-batch.mjs abort --instance <instance-root>, then run left${exists(join(instance, AFTER_FILE)) ? '' : '. After has not closed it: run after first, or abort says how its work is saved'}`);
     const boundary = readBoundary(instance);
     if (boundary) need(stateOf(boundary) === 'closed', `The write boundary is in the ${plain(stateOf(boundary))} state: a batch or a review is not over. Finish it first`);
     const all = archivesOf(instance), { id, batch } = archivedBatch(all, runId), at = name => readJSON(join(instance, ARCHIVE, id, name)), after = at('after.json');

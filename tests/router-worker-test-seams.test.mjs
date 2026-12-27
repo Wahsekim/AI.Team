@@ -67,7 +67,7 @@ const ALLOWED = [
   ['src/router-worker/batch.mjs', 'const estimated = DRAFT_CHECKS.reviewCalls({ batch, review, limits, history: reviewedBefore, routed: routedSetting(frozenSetting(external.setting, testOnlyPlatform))?.roles });'],
   ['src/router-worker/batch.mjs', '...(runsAgain.length ? { runsAgain } : {}), ...(team ? { packages: { file: PACKAGES, digest: team.digest, packages: team.packages.map(({ name, dir, interfaces }) => ({ name, dir, interfaces })) } } : {}), sensitivePaths: batch.sensitivePaths, verificationCommands: batch.verificationCommands, review, reviewWrappers, reviewEstimate: estimated, triggerChanges: triggerChanges(lastFrozen, review), outsideCommits: outside, ...(setup ? { setup } : {}), externalReviewer: frozenSetting(external.setting, testOnlyPlatform),'],
   ['src/router-worker/batch.mjs', 'const disposal = archives.filter(id => !id.startsWith(\'.\')).flatMap(id => disposeRun(instance, id, testOnlyBase));'],
-  ['src/router-worker/batch-abort.mjs', 'export function abortBatch({ teamRoot, instanceRoot, testOnlyBase }) {'],
+  ['src/router-worker/batch-abort.mjs', 'export function abortBatch({ teamRoot, instanceRoot, notClosed, testOnlyBase }) {'],
   ['src/router-worker/batch-abort.mjs', 'const disposal = archiveBatch(instance, id, { \'abandoned.json\': { ...note, digest: digest(note) } }, recordsFor(record), testOnlyBase);'],
   ['src/router-worker/external-call-state.mjs', 'export function disposeRun(instance, runId, testOnlyBase) {'],
   ['src/router-worker/external-call-state.mjs', 'try { base = setupBase(testOnlyBase); } catch (error) { return [`run ${runId}: the setup base cannot be read (${error.code ?? \'unknown\'}); no review place was disposed of`]; }'],

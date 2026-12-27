@@ -12,6 +12,8 @@ import { LEFT } from './batch-left.mjs';
 // split, and neither counts the other. Tickets that only share a file are not one piece of work.
 const RAN = ['passed', 'not-passed'];
 const EARLIER_KEPT = 20;
+// What the patches of a batch that ended unarchived stand for, beside them: ticket -> [{ runId, ticket }], the work it resumed first.
+export const ORIGINS_FILE = 'origins.json';
 const readJSON = path => { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; } };
 const keyOf = id => String(id).toLowerCase();
 const same = (a, b) => keyOf(a) === keyOf(b);
@@ -34,10 +36,12 @@ export function savedOriginsIn(instance) {
   const all = () => (hashed ??= saved.flatMap(folder => listed(join(instance, folder)).filter(entry => entry.isDirectory()).map(entry => entry.name).sort()
     .flatMap(run => listed(join(instance, folder, run)).filter(entry => entry.isFile()).map(entry => entry.name).sort()
       .map(name => origin(run, name)).filter(Boolean).map(found => ({ found, digest: bytesDigest(readFileSync(join(instance, folder, found.runId, `${found.ticket}.patch`))) })))));
+  const through = found => { const kept = readJSON(join(instance, LEFT, found.runId, ORIGINS_FILE))?.[found.ticket];
+    return Array.isArray(kept) ? kept.filter(from => typeof from?.runId === 'string' && typeof from.ticket === 'string' && origin(from.runId, `${from.ticket}.patch`)) : [found]; };
   return resume => {
     if (typeof resume?.patch !== 'string') return [];
     const named = placed(resume), twins = all().filter(entry => entry.digest === resume.digest).map(entry => entry.found);
-    return named ? [named, ...twins.filter(found => found.runId !== named.runId || found.ticket !== named.ticket)] : twins;
+    return (named ? [named, ...twins.filter(found => found.runId !== named.runId || found.ticket !== named.ticket)] : twins).flatMap(through);
   };
 }
 

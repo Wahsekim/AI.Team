@@ -960,7 +960,7 @@ test('abort after a claimed or closed batch always frees the team; a forged arch
     const f = await ran(t, { tickets: two, edits: { 'src/app.js': 'x\n' } });
     writeFileSync(join(f.root, AFTER_FILE), JSON.stringify({ stage: 'batch-closing', runId: f.open.runId, claimedAt }));
     if (claimedAt === undefined || claimedAt.startsWith('2999')) { const resumed = f.after(); assert.equal(resumed.errors, undefined, `a claim with no usable time is taken up: ${JSON.stringify(resumed.errors)}`); continue; }
-    const out = abortBatch({ teamRoot: f.kit, instanceRoot: f.root });
+    const out = abortBatch({ teamRoot: f.kit, instanceRoot: f.root, notClosed: 'the after died' });
     assert.equal(out.stage, 'batch-archived-without-commit'); assert.equal(out.lockReleased, true); assert.equal(out.boundary, 'closed'); f.untouched();
   }
   // A stale claim does not excuse a boundary that names other workers.

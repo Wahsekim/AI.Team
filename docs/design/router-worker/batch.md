@@ -303,12 +303,12 @@ work are named and left: commit or discard them by hand. Detail:
 [Resuming left work](batch-reference.md#resuming-left-work).
 
 **`abort`** commits nothing. On a batch that `after` has not closed, it closes
-the write boundary, releases the lock and removes the batch record. On a batch
-`after` closed, in review or not, it archives the batch, and takes out of the
+the write boundary, releases the lock and removes the batch record; it refuses
+while a ticket's work is in the tree: run `after`, or add `--not-closed`.
+On a batch `after` closed, it archives it and takes out of the
 work tree, as a patch under `reviews/held/<run id>/`, each ticket a review
 needed and did not pass. Then run `left` for the rest. `abort` does not know
-whether the engine is running: aborting a batch
-mid-run takes its lock and write paths away. Detail:
+whether the engine is running. Detail:
 [Abort](batch-reference.md#abort) and
 [When the kit will not commit a batch](batch-reference.md#when-the-kit-will-not-commit-a-batch).
 

@@ -102,8 +102,8 @@ export const productState = (productRoot, taken) => {
 // One ticket's work in the work tree (`changed` less what is not `recorded` as its own) saved at `patch` against `head`, then
 // taken out. Nothing is removed before its patch is on disk, and a patch already there is never written over: one with the
 // same bytes is the work of a run that died after saving it, one that holds all that is left is a removal that failed part-way.
-// Out of the tree, the ticket is named by the one of `found` on disk written last.
-export function setAside({ instance, productRoot, head, changed, problem, recorded, patch, found }) {
+// Out of the tree, the ticket is named by the one of `found` on disk written last. `finish`: such a part-way removal is finished.
+export function setAside({ instance, productRoot, head, changed, problem, recorded, patch, found, finish = false }) {
   const paths = changed ? changed.filter(path => recorded.includes(path)) : recorded;
   if (changed && !paths.length) {
     const at = [...new Set(found)].filter(path => path && exists(join(instance, path))).sort((a, b) => lstatSync(join(instance, a)).mtimeMs - lstatSync(join(instance, b)).mtimeMs).at(-1);
@@ -117,7 +117,7 @@ export function setAside({ instance, productRoot, head, changed, problem, record
     if (!kept) savePatch(instance, patch, bytes);
     else if (!kept.equals(bytes)) {
       saved = holdsAll(kept, bytes);
-      need(false, saved ? `what is left of this ticket in the work tree is all in ${patch}, saved before a removal that failed part-way` : `${patch} already holds another patch, which is not written over`);
+      need(saved && finish, saved ? `what is left of this ticket in the work tree is all in ${patch}, saved before a removal that failed part-way` : `${patch} already holds another patch, which is not written over`);
     }
     saved = true;
     removeFrom(productRoot, head, paths);

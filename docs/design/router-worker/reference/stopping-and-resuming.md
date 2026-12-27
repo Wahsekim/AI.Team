@@ -113,6 +113,47 @@ checks nothing about the work; that is the "after" command. It never releases
 another team's lock. It does not know whether the engine is running: aborting a
 batch that is being run takes its lock and its write paths away mid-run.
 
+**A batch `after` has not closed, with work in the tree.** `abort` refuses and
+changes nothing when `after` has written no record of the batch, or died and
+left only its claim, and the product work tree holds a changed path inside a
+ticket's `paths`. Once the batch record is gone nothing would say whose that
+work is. The refusal names the tickets, with at most three paths of each. A
+path that was already changed at `before` does not count, nor does a resumed
+path that still holds what `before` applied. A batch record that was changed
+since `before` cannot tell whose a path is, so it is ended without this check.
+There are two ways on:
+
+- The engine returned: run `after <engine output> --instance <instance-root>
+  --receipt`, then `abort` again. The batch is archived, and its run is counted
+  and settled.
+- The engine gave no usable output, or `after` refuses it: run `abort
+  --instance <instance-root> --not-closed "<reason>"`. The reason is one line of
+  at most 200 characters and goes into the ledger line. The run is then in no
+  ledger of runs, is not metered and owes no settlement. When an `after` that
+  died left its claim, the batch is archived as before, and the next `before`
+  asks for its settlement.
+
+`abort --not-closed` closes the write boundary. It keeps the lock, saves each
+ticket's changed paths as `left/<run id>/<ticket>.patch` and takes them out of
+the work tree, as `left` does. Only then does it remove the batch record and
+release the lock. It prints each ticket's `resume` value for the next
+`BATCH.json`. A file two tickets share goes into the patch of the one that
+follows, and `shared` names it: resume both tickets. The paths in `outside` are
+no ticket's work and stay in the tree. When a ticket resumed saved work,
+`left/<run id>/origins.json` keeps which work that was, so that a reviewer who
+held it still reviews it, and its earlier runs still count.
+
+It needs the product on the batch's branch. It stops at the first ticket it
+cannot save whole and names the paths and the cause. The boundary is then
+closed, and the batch record, the lock and the patches already saved stay. Run
+it again once the cause is gone: it goes on from what is saved, and it finishes
+a removal that died part-way. No patch is written over. It is refused for a
+batch `after` closed.
+
+An `abort` that died after it archived the batch and before it cleared the
+team's root is finished by running `abort` again. It returns the note of the
+archive and makes no second one.
+
 When the write-boundary file is missing or was changed, abort still releases
 the lock and removes the record, and says the boundary was not restored: every
 subagent write and shell command is then refused until the owner rebuilds it

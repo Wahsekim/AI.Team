@@ -5,7 +5,7 @@ import { instanceOf } from './roots.mjs';
 import { alive } from './lease.mjs';
 import { KitError } from './kit-error.mjs';
 import { toldOwner } from './owner-step.mjs';
-import { BATCH_FILE, RUN_ID, TICKET_ID, oneLine } from './batch-files.mjs';
+import { BATCH_FILE, AFTER_FILE, RUN_ID, TICKET_ID, oneLine } from './batch-files.mjs';
 
 // The open batch's record: how a command reads it, seals what it adds and refuses. A settlement is sealed the same way.
 
@@ -14,7 +14,11 @@ export const settles = (record, id) => ['batch-settled', 'batch-not-metered'].in
 const LEDGER = 'pm-decisions.md';
 export { alive };
 export const LEFT_COMMAND = 'rw-batch.mjs left --instance <instance-root>';
-export const ABANDON = `If the batch cannot be committed by the kit, archive it with: rw-batch.mjs abort --instance <instance-root>, which saves each ticket flagged for review that no review passed as a patch under reviews/held/<run id>/ and takes it out of the work tree; then save the work each other ticket left as a patch, out of the work tree, with: ${LEFT_COMMAND}, and commit or discard the rest by hand`;
+export const ABANDON = `If the batch cannot be committed by the kit, archive it with: rw-batch.mjs abort --instance <instance-root>, which saves each ticket flagged for review that no review passed as a patch under reviews/held/<run id>/ and takes it out of the work tree; then save the work each other ticket left as a patch, out of the work tree, with: ${LEFT_COMMAND}, and commit or discard the rest by hand. On a batch after has not closed, abort refuses while a ticket's work is in the work tree and says how that work is saved first`;
+// For a refusal of after itself: no after record exists, so left could never save this batch's work.
+export const NOT_CLOSED = 'If after cannot close this batch, end it with: rw-batch.mjs abort --instance <instance-root> --not-closed "<reason>", which saves the work each ticket left as a patch under left/<run id>/ and takes it out of the work tree; this run is then in no ledger of runs and is not metered';
+// A changed batch record with no after record: abort removes it as it is.
+const CHANGED = 'No command of the kit can now tell which ticket each changed path belongs to: save the work by hand before the work tree is cleaned, and end the batch with: rw-batch.mjs abort --instance <instance-root>';
 
 // `detail`: the code and fields of a refusal that is not BATCH_REFUSED. `ownerStep`: as in refusals.mjs.
 export class Refusal extends KitError { constructor(reason, detail = {}, ownerStep = null) { super(reason); this.detail = detail; this.ownerStep = ownerStep; } }
@@ -33,11 +37,11 @@ export function openBatch(teamRoot, instanceRoot) {
   try { instance = instanceOf(resolve(teamRoot), instanceRoot); } catch (error) { need(false, `The two-root layout is required (${error.message})`); }
   need(instance, 'An instance root is required');
   need(exists(join(instance, BATCH_FILE)), 'No batch is open in this team');
-  const batch = readJSON(join(instance, BATCH_FILE));
-  need(intact(batch, 'batch-open'), `${BATCH_FILE} was changed after the batch opened. ${ABANDON}`);
+  const batch = readJSON(join(instance, BATCH_FILE)), way = exists(join(instance, AFTER_FILE)) ? ABANDON : CHANGED;
+  need(intact(batch, 'batch-open'), `${BATCH_FILE} was changed after the batch opened. ${way}`);
   need(typeof batch.runId === 'string' && RUN_ID.test(batch.runId) && Array.isArray(batch.tickets)
     && batch.tickets.every(ticket => typeof ticket?.id === 'string' && TICKET_ID.test(ticket.id) && oneLine(ticket.commitMessage) && Array.isArray(ticket.paths)),
-  `${BATCH_FILE} does not hold a plain run id, ticket ids and one-line commit messages. ${ABANDON}`);
+  `${BATCH_FILE} does not hold a plain run id, ticket ids and one-line commit messages. ${way}`);
   return { instance, batch };
 }
 
