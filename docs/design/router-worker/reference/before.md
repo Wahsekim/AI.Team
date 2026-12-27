@@ -334,7 +334,8 @@ archived filing of it carried. The links are followed the other way too: a ticke
 took up the work of any ticket so reached counts, and so on through the whole
 tree. Tickets that took up the same ticket in one batch are the halves of a
 split: the other half, and what is reached only through it, is not reached, and
-its runs are its own. A half filed in a later batch than the other is reached
+its runs are its own. A ticket filed again beside one that takes it up is a
+half of that split too. A half filed in a later batch than the other is reached
 and counts. A link counts in this direction only while the kit has committed
 neither of its two tickets since it was filed. `continues` is for
 work done again from nothing or split under a new id; `before` refuses one that

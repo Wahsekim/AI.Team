@@ -83,6 +83,16 @@ test('two tickets that resume the same saved patch in one batch are halves too',
   for (const id of ['B', 'C', 'D']) assert.deepEqual(split({ id }).seen, ['0:A', `1:${id}`]);
 });
 
+test('a ticket filed again beside one that takes it up is a half of that split, and so is what continues it', t => {
+  for (const [what, again] of [['under its id alone', A], ['resuming its own patch', { id: 'A', resume: patch(0, 'A') }]]) {
+    const split = team(t, [[A], [again, B]]);
+    assert.deepEqual([split({ id: 'A' }).seen, split({ id: 'A' }).count], [['0:A', '1:A'], 2], what);
+    assert.deepEqual(split({ id: 'B' }).seen, ['0:A', '1:A', '1:B'], 'the half under the new id counts the line it continues, as it did');
+    assert.deepEqual(split({ id: 'D', continues: 'A' }).seen, ['0:A', '1:A'], 'what continues the half that kept the id is apart from the other half');
+  }
+  assert.deepEqual(team(t, [[A], [A, B], [B]])({ id: 'A' }).seen, ['0:A', '1:A'], 'a later filing of the other half alone does not join them');
+});
+
 test('halves whose split a commit closed are told apart by the filings since that commit only', t => {
   const found = team(t, [[A], [B, C], [{ ...B, committed: true }], [B]])(C);
   assert.deepEqual(found.seen, ['0:A', '1:C', '3:B']);

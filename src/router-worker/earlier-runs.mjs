@@ -62,25 +62,28 @@ export function earlierRuns(instance, archived) {
   const linksOf = (entry, from) => [entry.continues, from?.ticket].filter(id => typeof id === 'string' && TICKET_ID.test(id));
   const lastCommits = new Map(batches.flatMap((batch, i) => batch.committed.map(id => [keyOf(id), i]))), committedLast = id => lastCommits.get(keyOf(id)) ?? -1;
   // Each open link under both its ends, so that a piece of work is walked once whatever its shape: `from`, the tickets an id
-  // took up; `by`, those that took it up, with the batches that filed the link. Read at the first ticket: a saved patch that
-  // cannot be read then fails that ticket's lookup.
+  // took up; `by`, those that took it up, with the batches that filed the link; `filed`, the batches that filed the id itself.
+  // Read at the first ticket: a saved patch that cannot be read then fails that ticket's lookup.
   let links = null;
   const openLinks = () => {
     if (links) return links;
-    const found = new Map(), at = id => found.get(id) ?? found.set(id, { from: new Set(), by: new Map() }).get(id);
+    const found = new Map(), at = id => found.get(id) ?? found.set(id, { from: new Set(), by: new Map(), filed: new Set() }).get(id);
     batches.forEach((batch, i) => {
-      for (const entry of batch.filed.filter(({ id }) => i > committedLast(id))) for (const id of linksOf(entry, placed(entry.resume) ?? originsOf(entry.resume)[0]).filter(other => i > committedLast(other))) {
-        const taker = keyOf(entry.id), { by } = at(keyOf(id));
-        at(taker).from.add(keyOf(id)); by.set(taker, (by.get(taker) ?? new Set()).add(i));
+      for (const entry of batch.filed.filter(({ id }) => i > committedLast(id))) {
+        const taker = keyOf(entry.id); at(taker).filed.add(i);
+        for (const id of linksOf(entry, placed(entry.resume) ?? originsOf(entry.resume)[0]).filter(other => i > committedLast(other))) {
+          const { by } = at(keyOf(id));
+          at(taker).from.add(keyOf(id)); by.set(taker, (by.get(taker) ?? new Set()).add(i));
+        }
       }
     });
     return (links = found);
   };
-  // The tickets linked to `id`. From a ticket of the own line, one that a batch filed beside the own ticket that took it up is
-  // the other half of a split, and is left out.
+  // The tickets linked to `id`. From a ticket of the own line, one that a batch filed beside that ticket itself, or beside the
+  // own ticket that took it up, is the other half of a split, and is left out.
   const linkedTo = (id, own) => {
-    const { from, by } = openLinks().get(id) ?? { from: [], by: new Map() };
-    const beside = new Set(own.has(id) ? [...by].flatMap(([taker, filings]) => own.has(taker) ? [...filings] : []) : []);
+    const { from, by, filed } = openLinks().get(id) ?? { from: [], by: new Map(), filed: [] };
+    const beside = new Set(own.has(id) ? [...filed, ...[...by].flatMap(([taker, filings]) => own.has(taker) ? [...filings] : [])] : []);
     return [...from, ...[...by].filter(([taker, filings]) => own.has(taker) || ![...filings].some(i => beside.has(i))).map(([taker]) => taker)];
   };
   return (ticket, resume) => {
