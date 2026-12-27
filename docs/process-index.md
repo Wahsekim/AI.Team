@@ -158,7 +158,9 @@ Every append-only surface runs **slim-active + archive**:
   is not live. The command keeps all of these, and
   the tail of the file: the last 30,000 bytes, cut at a line start, and never
   fewer than the last 20 lines that are not blank. In `memory/pm.md` the `## Counters` block stays in the active
-  file; only dated blocks move.
+  file; only dated blocks move. A rotation of `pm-decisions.md` or
+  `memory/pm.md` leaves one `Rotated ...` line that names its archive. Leave
+  that line in place: it shows that the rotation finished.
 
 Supersede with dated entries instead of rewriting history, everywhere.
 

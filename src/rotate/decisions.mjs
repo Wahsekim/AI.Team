@@ -2,12 +2,11 @@ import { Refusal } from '../router-worker/batch-record.mjs';
 import { BINDING, SWITCHED } from '../router-worker/switch.mjs';
 import { CONFIRMED, USED } from '../router-worker/setup.mjs';
 import { DECISION_LINES } from '../pm-start/digest.mjs';
-import { datedName } from './names.mjs';
+import { RECORD, datedName, recordLine } from './names.mjs';
 
 // A batch writes 15 to 20 lines, so a count of lines alone would keep one batch.
 const TAIL_BYTES = 30000;
 const DATED = /^(\d{4}-\d{2}-\d{2}) /, ESCALATED = /^\d{4}-\d{2}-\d{2} ESCALATED (\S+): /, FINAL = /^\d{4}-\d{2}-\d{2} REVIEW (\S+) \S+ FINAL /, OUTSIDE = /^\d{4}-\d{2}-\d{2} OUTSIDE REVIEW (\S+) /;
-const RECORD = /^Rotated \d{4}-\d{2}-\d{2}: \d+ lines moved to agents\/archive\/\S+\.\r?\n?$/;
 const bare = line => line.replace(/\r?\n$/, '');
 
 // A use takes up every earlier confirmation of its proposal, so a confirmation that stays never lacks its use line.
@@ -50,6 +49,5 @@ export function cutDecisions(lines, state) {
   if (lines.every((_, at) => at < first || keeps.has(at))) for (let at = from; at < first; at++) keeps.add(at);
   const said = [`the last ${lines.length - tail} lines`, ...why.map(([name, found]) => `${found.length} line(s) for ${name}`)];
   return { from, keeps, said, held: null, endsAt: () => true, check: () => {}, unit: moved => `${moved.filter(line => DATED.test(line)).length} dated lines`, archiveOf: moved => datedName('pm-decisions-archive-', moved, DATED),
-    // No date first: every reader takes a line that starts with a date for a decision.
-    record: (moved, archive) => `Rotated ${state.today}: ${moved.length} lines moved to ${archive}.\n` };
+    record: (moved, archive) => recordLine(state.today, moved, archive) };
 }
