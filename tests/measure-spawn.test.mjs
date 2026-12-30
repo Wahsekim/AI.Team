@@ -322,6 +322,7 @@ test('lastContext is the last turn that has usage, all four classes; cacheRebuil
     underhalf: turns('underhalf', [0, 6000, 4000, 9000], [0, 100, 4999, 1]),
     streamed: [...turns('streamed', [2, 10000, 0, 50]), assistant('s2', usage(3, 500, 10000, 1), 'streamed'), assistant('s2', usage(3, 500, 10000, 90), 'streamed')],
     noanswer: turns('noanswer', [2, 10000, 0, 50], [0, 0, 0, 0], [3, 500, 10000, 60], [0, 0, 0, 0]),
+    dropafternoanswer: turns('dropafternoanswer', [2, 10000, 0, 50], [0, 0, 0, 0], [3, 10500, 0, 60]),
     refused: [refusalEntry('refused')],
     silent: [{ type: 'user', message: { role: 'user', content: 'x' } }],
   }
@@ -329,7 +330,7 @@ test('lastContext is the last turn that has usage, all four classes; cacheRebuil
   const { subagents } = JSON.parse((await exec('node', [SCRIPT, s.sessionDir, '--json'])).stdout)
   assert.deepEqual(Object.fromEntries(subagents.map(a => [a.agentId, [a.lastContext, a.cacheRebuilds]])), {
     steady: [11274, 0], twodrops: [11382, 2], onlyturn: [10052, 0], half: [5101, 0], underhalf: [5100, 1],
-    streamed: [10593, 0], noanswer: [10563, 0], refused: [0, 0], silent: [0, 0],
+    streamed: [10593, 0], noanswer: [10563, 0], dropafternoanswer: [10563, 1], refused: [0, 0], silent: [0, 0],
   })
   assert.equal(subagents.find(a => a.agentId === 'twodrops').harnessEq, 32208, 'the lifecycle figure still counts every write')
 })

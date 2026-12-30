@@ -356,6 +356,13 @@ function transcripts(agents, session = 50000) {
   return dir
 }
 
+test('the running token figure is read from a meter output of more than 1 MiB', () => {
+  const inst = openBatch(instance(), { calls: [[EXEC, 0]] })
+  const label = `T-1 · ${'x'.repeat(200000)} · Build`
+  const tx = transcripts(Array.from({ length: 8 }, (_, i) => ({ id: `big${i}`, type: EXEC, label, tokens: 1000 })))
+  assert.equal(collect(inst, { ...OPTS, transcripts: tx }).batch.value.tokens.value, 8000)
+})
+
 test('an open batch shows the running token figure from the transcripts, or when the figure will exist (A2)', () => {
   const inst = openBatch(instance(), { calls: [[EXEC, 0], [CHECK, 5], [EXEC, 9]] })
   const tx = transcripts([

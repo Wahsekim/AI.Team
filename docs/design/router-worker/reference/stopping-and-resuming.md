@@ -523,7 +523,8 @@ the moves and deletes on the ticket. "before":
   other part of a brief, and say how many characters the sentence needs. The list
   holds at most the newest 40 findings and counts the others. Text of the record
   is cut in the list: 1000 characters for the reviewer's answer, 512 for the
-  file, 300 for the rest. A value of the wrong type is left out. An edited copy of
+  file, 300 for the rest. An id, a rule or a file over its bound is left out, not
+  cut. A value of the wrong type is left out. An edited copy of
   a held patch is new work and gets no list. No reviewer's input holds this
   list: a reviewer gets its own earlier findings only.
 

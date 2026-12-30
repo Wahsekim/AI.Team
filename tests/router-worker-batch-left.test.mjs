@@ -74,6 +74,7 @@ test('left saves the work each ticket of an archived batch left in the work tree
   // US-02's patch edits src/app.js; the other two only add files.
   assert.match(saved.out.next, /US-02 "resume": "[^"]+" \(refused once the ticket also moves or deletes a path the patch changes\)/);
   assert.equal(saved.out.next.match(/refused once the ticket/g).length, 1, 'a patch that only adds files carries no such words');
+  assert.match(saved.out.next, /in separate batches, unless their verification commands differ/);
 
   // The printed resume values open a batch that resumes both tickets.
   settled(f, open.runId);
@@ -90,6 +91,7 @@ test('the patch left prints with that condition is refused once the ticket decla
   codePassed(f); assert.equal(abortBatch(f.common).errors, undefined);
   const saved = left(f), [{ resume }] = saved.out.tickets;
   assert.match(saved.out.next, /refused once the ticket also moves or deletes a path the patch changes/);
+  assert.doesNotMatch(saved.out.next, /separate batches/, 'one resume value needs no such words');
   settled(f, open.runId);
   const next = await beforeBatch({ runner: passing, ...f.common, batch: batchOf(ticket('T-02', ['src/app.js'], { resume, replan, deletes: ['src/app.js'] })) });
   assert.match(next.errors[0].reason, /resumes a patch that changes src\/app\.js, which it also moves or deletes/);

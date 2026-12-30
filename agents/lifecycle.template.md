@@ -105,8 +105,9 @@ Compressed one-line entries are valid closes in this mode.
    result gives no figure, measure the transcript:
    `node scripts/measure-spawn.mjs <session-dir> --agent <agentId>` (the
    `agentId` is in the Agent-tool result) and write its `harness_eq` column
-   (input + cache-creation tokens — the same scale as the Agent-tool
-   `subagent_tokens` figure every band and estimate is calibrated on). Never
+   (input + cache-creation tokens — while the prompt cache holds, the same
+   scale as the Agent-tool `subagent_tokens` figure every band and estimate
+   is calibrated on). Never
    write `total`: it adds cache reads and runs 10-50x higher. `Tokens:` is an
    effort scale, not spend: it omits output tokens (the priciest class), so
    writing workers are under-counted relative to reading ones. Cost questions

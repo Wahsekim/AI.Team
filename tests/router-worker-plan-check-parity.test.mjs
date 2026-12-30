@@ -196,6 +196,18 @@ test('plan-check reports a saved patch the system cannot read with the words of 
   assert.deepEqual(planCheck(f, draft()).lines, refused);
 });
 
+test('plan-check reports a packages file, and a conventions file, the system cannot read with the words of before', { skip: process.getuid?.() === 0 }, async t => {
+  const f = live(t), packages = 'profiles/packages.json', conventions = 'profiles/stack/app.md', draft = () => one({ package: 'app' });
+  put(f.root, packages, JSON.stringify({ schemaVersion: 1, packages: [{ name: 'app', dir: 'src', conventions }] })); put(f.root, conventions, '# app\n');
+  for (const [path, said] of [[packages, /^BATCH_REFUSED profiles\/packages\.json cannot be read \(EACCES\)\. /], [conventions, /^BATCH_REFUSED profiles\/packages\.json is not valid: profiles\/stack\/app\.md cannot be read \(EACCES\)\. /]]) {
+    chmodSync(join(f.root, path), 0o000); t.after(() => chmodSync(join(f.root, path), 0o600));
+    const refused = refusals(await f.before(draft()));
+    assert.equal(refused.length, 1); assert.match(refused[0], said);
+    assert.deepEqual(planCheck(f, draft()).lines, refused);
+    chmodSync(join(f.root, path), 0o600);
+  }
+});
+
 const unreadable = (t, f) => { const file = join(f.root, 'left/r1/T-90.patch'); handmade(f); put(f.root, 'left/r1/T-90.patch', 'x'); chmodSync(file, 0o000); t.after(() => chmodSync(file, 0o600)); };
 test('before answers a saved patch the system cannot read with that error alone, whatever it found before, and asks the owner nothing', { skip: process.getuid?.() === 0 }, async t => {
   const f = live(t), told = join(f.root, 'owner-todo.json'), draft = () => ({ ...one({ resume: 'handmade.patch' }), verificationCommands: ['make test'] });

@@ -8,9 +8,10 @@ import { causeOf } from './kit-error.mjs';
 import { underLedger } from './ledger-lock.mjs';
 import { closeEntry, openEntriesOf } from './lifecycle-entry.mjs';
 import { beginsAsSealed } from './review-answer.mjs';
+import { METER_BYTES } from './settlement.mjs';
 
 // The lifecycle entry of an internal reviewer call, closed by `finish` from the verdict and the agent's own record.
-const METER_BYTES = 64 * 1024 * 1024, METER_MS = 120000, CODES = 4;
+const METER_MS = 120000, CODES = 4;
 
 // The tokens settle counts for the call (batch-settle.mjs, reviewCalls), or why they are not known yet.
 function measured({ session, agent, batch, verdict }) {

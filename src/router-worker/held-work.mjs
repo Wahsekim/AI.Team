@@ -1,10 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { savedOriginsIn } from './earlier-runs.mjs';
-import { ARCHIVE } from './batch-files.mjs';
+import { ARCHIVE, plain } from './batch-files.mjs';
 import { TICKETS, linesOf, contested } from './escalations.mjs';
 import { FINDINGS } from './review-dialogue.mjs';
-import { finalOf, said } from './review-judge.mjs';
+import { finalOf } from './review-judge.mjs';
 import { recordedCalls, splitIn } from './external-call-state.mjs';
 
 // ADR 0012, decision 14: a ticket that resumes held work, as ADR 0011's amendment "a rejection counts with the work it resumes"
@@ -48,7 +48,8 @@ function splitAnswers(instance, runId, reviewer, attempt) {
 }
 
 // A record can be damaged or edited: a value that is not text is left out, and text is one line within the bound its writer keeps.
-const textIn = (entry, bounds) => Object.fromEntries(Object.entries(bounds).filter(([key]) => typeof entry[key] === 'string').map(([key, max]) => [key, said(entry[key], max)]));
+// Its end is not trimmed again: the writer's own cut can end in a space.
+const textIn = (entry, bounds) => Object.fromEntries(Object.entries(bounds).filter(([key]) => typeof entry[key] === 'string').map(([key, max]) => [key, plain(entry[key].trimStart()).slice(0, max)]));
 const atOf = entry => typeof entry.at === 'string' ? entry.at : '';
 
 // The findings that held the work of `held` ([{ runId, ticket, reviewer }]), each with the file that records it and when it was
@@ -65,7 +66,7 @@ function findingsOf(instance, held) {
     const unmarked = entry => second && (!answers || answers.some(answer => same(answer.id, entry.id) && answer.reason === entry.rationale.reason)) ? 'lastWord' : 'noAnswer';
     const saidOf = entry => ({ kept: 'lastWord', unanswered: 'noAnswer' })[entry.contested] ?? unmarked(entry);
     if (own.length) return own.map(entry => {
-      const reason = typeof entry.rationale?.reason === 'string' ? said(entry.rationale.reason, Infinity) : '', { closure, ...text } = textIn(entry, { id: Infinity, rule: Infinity, file: Infinity, summary: 300, closure: 300 });
+      const reason = typeof entry.rationale?.reason === 'string' ? plain(entry.rationale.reason.trimStart()) : '', { closure, ...text } = textIn(entry, { id: Infinity, rule: Infinity, file: Infinity, summary: 300, closure: 300 });
       return { record: FINDINGS, at: atOf(entry), finding: { reviewer, ticket, batch: runId, id: text.id, rule: text.rule, file: text.file, ...(Number.isInteger(entry.line) ? { line: entry.line } : {}), summary: text.summary, ...(closure ? { closure } : {}), result: entry.result,
         author: contested(entry) || reason ? 'contested' : 'accepted', ...(reason ? { [saidOf(entry)]: reason } : {}) } };
     });
@@ -78,8 +79,10 @@ function findingsOf(instance, held) {
 export const earlierFindings = (instance, reviewer, held) => findingsOf(instance, held.map(work => ({ ...work, reviewer }))).map(({ finding: { reviewer: _, author, ...line } }) => line);
 
 // The worker's list has a bound of its own, far under the compiler's input limit: more than a brief has room for, and each value cut.
-const MOST = 40, LONGEST = { file: 512, lastWord: 1000, noAnswer: 1000 };
-const lineOf = finding => JSON.stringify(finding, (key, value) => typeof value === 'string' ? value.slice(0, LONGEST[key] ?? 300) : value);
+// An identifier over its bound is left out: two that differ only past it would read as one.
+const MOST = 40, LONGEST = { file: 512, lastWord: 1000, noAnswer: 1000 }, IDENTIFIERS = ['id', 'rule', 'file'];
+const within = (key, value) => { const max = LONGEST[key] ?? 300; return value.length <= max ? value : IDENTIFIERS.includes(key) ? undefined : value.slice(0, max); };
+const lineOf = finding => JSON.stringify(finding, (key, value) => typeof value === 'string' ? within(key, value) : value);
 
 // Every reviewer's, for the worker of the ticket that resumes the work, or null: the newest MOST of `findings`, in the order of the
 // walk, each a JSON line with the file that records it, its work as ticket@runId and its id (null when it has none); how many are
@@ -89,5 +92,5 @@ export function heldFindings(instance, resume) {
   if (!all.length) return null;
   const newest = new Set([...all].sort((a, b) => a.at < b.at ? 1 : a.at > b.at ? -1 : 0).slice(0, MOST)), [from] = originsOf(resume);
   return { resumed: `${from.ticket}@${from.runId}`, records: [...new Set(all.map(({ record }) => record))], omitted: all.length - newest.size,
-    findings: all.filter(entry => newest.has(entry)).map(({ finding, record }) => ({ line: lineOf(finding), record, work: `${finding.ticket}@${finding.batch}`, id: finding.id?.slice(0, 300) || null })) };
+    findings: all.filter(entry => newest.has(entry)).map(({ finding, record }) => ({ line: lineOf(finding), record, work: `${finding.ticket}@${finding.batch}`, id: within('id', finding.id ?? '') || null })) };
 }

@@ -165,7 +165,7 @@ export function saveLeftWork({ teamRoot, instanceRoot, runId }) {
 
     const entries = done.map(({ entry: { checkOnly, ...entry } }) => (alone.has(entry.ticket) ? { ...entry, checkOnly } : entry)), now = entries.filter((entry, i) => done[i].now), stuck = entries.filter(entry => entry.state === 'in-tree');
     const advice = patchAdvice(entries, done.filter(item => item.edits).map(({ entry }) => entry.ticket));
-    const next = [advice.ready, advice.refused,
+    const next = [advice.ready, entries.filter(entry => entry.resume).length > 1 ? 'Resume these tickets in separate batches, unless their verification commands differ' : '', advice.refused,
       entries.some(entry => entry.also) ? `These tickets also have a patch written before the one named: ${entries.filter(entry => entry.also).map(entry => `${entry.ticket} (${entry.also.join(', ')})`).join(', ')}` : '',
       advice.stuck,
       entries.some(entry => entry.checkOnly) ? `These tickets passed their check in this batch: ${entries.filter(entry => entry.checkOnly).map(entry => entry.ticket).join(', ')}. With "checkOnly": true beside "resume", on the same product HEAD and with the ticket unchanged, the next batch runs their checker alone, with no exec call` : '',

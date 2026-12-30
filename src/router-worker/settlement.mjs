@@ -6,6 +6,8 @@ import { TICKET_ID } from './ticket-id.mjs';
 // call, cumulative meter reads applied as deltas, unknown usage kept as unknown.
 // The 'budget' admission gate is derived from it.
 const UNIT = 'input+cache_creation';
+// The buffer for the output of `measure-spawn.mjs --json`: a row per agent of the session, near 1 KiB each.
+export const METER_BYTES = 64 * 1024 * 1024;
 const ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/, DIGEST = /^sha256:[a-f0-9]{64}$/;
 const EVENT_KEYS = {
   usage: ['callRef', 'agentId', 'harnessTokens', 'uniqueMessages', 'finished', 'sourceRef'],
