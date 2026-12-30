@@ -76,6 +76,23 @@ const outputWhole = row => row.finished === true && known(row.output) && row.out
 // Whether the agent that ran a stopped call next ran to its end, as the meter reads its transcript: after two cuts in a row, the first one's is the second cut agent.
 const rerunOf = row => row.finished === true ? 'completed' : row.finished === false ? 'not-completed' : 'unknown';
 
+// The agents that made the calls, matched from the last call back: each call gets the latest agent of its type that leaves a match for the calls before it, null when there is none.
+// An agent is passed over only when it did not finish and its call ran again after it: at once, or later when a usage limit refused it before any work.
+function madeBy(expected, metered) {
+  const failed = new Set();
+  const passable = (row, at, taken) => row.finished === false && (metered[at + 1]?.agentType === row.agentType || (Boolean(row.refused) && taken.some(call => call.agentType === row.agentType)));
+  const match = (calls, agents) => {
+    if (!agents || calls > agents) return calls ? null : [];
+    const key = `${calls}/${agents}`, row = metered[agents - 1];
+    if (failed.has(key)) return null;
+    const earlier = calls && expected[calls - 1].agentType === row.agentType ? match(calls - 1, agents - 1) : null;
+    const found = earlier ? [...earlier, row] : passable(row, agents - 1, expected.slice(calls)) ? match(calls, agents - 1) : null;
+    if (!found) failed.add(key);
+    return found;
+  };
+  return match(expected.length, metered.length);
+}
+
 // A ref id keeps the loop's plain alphabet; one journal holds one ticket, so the name only has to read.
 const refName = ticket => ticket.replaceAll('#', '_');
 
@@ -185,15 +202,15 @@ export function settleEngineRun({ launch, close, result, meter, rules }) {
     if (k < account.attempts[i] || checkerCalled(result.results[i])) expected.push({ index: i, attempt: k, duty: 'check', agentType: plan[i].verifierAgentType });
   }
   expected.push({ index: null, attempt: null, duty: 'guard', agentType: guardType });
-  const fits = list => list.length === expected.length && list.every((row, i) => row.agentType === expected[i].agentType);
-  // A resumed run (resumeFromRunId) reruns the call it was stopped in with a new agent, started right after the one that never finished.
-  const abandoned = fits(metered) ? [] : metered.filter((row, i) => row.finished === false && metered[i + 1]?.agentType === row.agentType);
-  const rows = metered.filter(row => !abandoned.includes(row));
-  need(fits(rows), 'The metered agents are not the calls of this run, in order');
+  // A resumed run (resumeFromRunId) reruns the calls it was stopped in with new agents.
+  const rows = madeBy(expected, metered);
+  need(rows, 'The metered agents are not the calls of this run, in order');
+  const abandoned = metered.filter(row => !rows.includes(row));
 
   const findings = abandoned.map(stopped => {
-    const again = metered.slice(metered.indexOf(stopped)).find(next => !abandoned.includes(next)), call = expected[rows.indexOf(again)];
-    return { code: 'CALL_ABANDONED', ticket: call.index === null ? null : plan[call.index].ticket, duty: call.duty, attempt: call.attempt, agentId: stopped.agentId, tokens: stopped.harnessEq, ...meterRead(stopped), rerun: rerunOf(metered[metered.indexOf(stopped) + 1]) };
+    const later = metered.slice(metered.indexOf(stopped) + 1), alike = later.filter(row => row.agentType === stopped.agentType), callOf = list => expected[rows.indexOf(list.find(row => rows.includes(row)))];
+    const call = callOf(alike), next = callOf(later), named = ({ index, duty, attempt }) => ({ ticket: index === null ? null : plan[index].ticket, duty, attempt });
+    return { code: 'CALL_ABANDONED', ...named(call), agentId: stopped.agentId, tokens: stopped.harnessEq, ...meterRead(stopped), rerun: rerunOf(alike[0]), ...(next === call ? {} : { startedBefore: named(next) }) };
   });
   const row = (index, attempt, duty) => rows[expected.findIndex(call => call.index === index && call.attempt === attempt && call.duty === duty)] ?? null;
   // A skipped ticket made no call: settleRun reports it as skipped, with no settlement.

@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url'
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { refusalEntry } from './fixtures/router-worker/meter.mjs'
 
 const exec = promisify(execFile)
 const SCRIPT = fileURLToPath(new URL('../scripts/measure-spawn.mjs', import.meta.url))
@@ -275,6 +276,26 @@ test('workflow agents take finished from the run journal: result recorded = true
   assert.deepEqual(finished, { done1: true, open1: false, torn1: null, nojournal: null }, 'a torn journal line proves nothing')
   assert.match(stderr, /WARN - partial: agent open1 finished=false/)
   assert.match(stderr, /WARN - partial\?: 2 subagent\(s\)/)
+})
+
+test('an agent whose every answer is a usage-limit refusal is marked refused; one that worked, or met another API error, is not', async () => {
+  const worked = id => assistant(`${id}-m`, usage(1, 2, 3, 4), id)
+  const other = (id, change) => ({ ...refusalEntry(id), ...change })
+  const spent = id => ({ ...refusalEntry(id), message: { ...refusalEntry(id).message, usage: usage(0, 0, 0, 1) } })
+  const named = id => ({ ...refusalEntry(id), message: { ...refusalEntry(id).message, model: 'claude-opus-5-5' } })
+  const rows = {
+    refused: [refusalEntry('refused')], twice: [refusalEntry('twice'), { ...refusalEntry('twice'), message: { ...refusalEntry('twice').message, id: 'msg_again' } }],
+    workedfirst: [worked('workedfirst'), refusalEntry('workedfirst')], overloaded: [other('overloaded', { error: 'overloaded', apiErrorStatus: 529 })],
+    otherstatus: [other('otherstatus', { apiErrorStatus: 500 })], unflagged: [other('unflagged', { isApiErrorMessage: false })],
+    spent: [spent('spent')], named: [named('named')], plain: [worked('plain')], silent: [{ type: 'user', message: { role: 'user', content: 'x' } }],
+  }
+  const s = makeSession({ mainRows: [], agents: Object.entries(rows).map(([id, entries]) => ({ id, meta: { finished: false }, rows: entries })),
+    workflowAgents: [{ id: 'inflow', runId: 'wf_r', rows: [refusalEntry('inflow')], journal: jsonl([{ type: 'started', agentId: 'inflow' }]) }] })
+  const { subagents } = JSON.parse((await exec('node', [SCRIPT, s.sessionDir, '--json'])).stdout)
+  const marked = Object.fromEntries(subagents.filter(a => 'refused' in a).map(a => [a.agentId, a.refused]))
+  const refused = { error: 'rate_limit', status: 429 }
+  assert.deepEqual(marked, { inflow: refused, refused, twice: refused })
+  assert.equal(subagents.find(a => a.agentId === 'inflow').finished, false)
 })
 
 test('the first turn is the first message id, its four classes the max over its streamed entries; turns stay uniqueMessages', async () => {

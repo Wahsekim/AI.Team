@@ -123,6 +123,17 @@ test('a check call the meter reads as not finished, followed by the next ticket\
   assert.deepEqual(settled.findings, []);
 });
 
+test('a check-only call refused by a usage limit is set aside, not taken for the finished check of the ticket before it', async t => {
+  const { f, again } = await archived(t), [first] = Object.keys(TICKETS);
+  const run = await engineRun(f, [ticket('TK-9', ['src/extra.js']), again(first)], { 'src/extra.js': '// extra\n' });
+  assert.equal(afterBatch({ ...f.common, result: run.result }).errors, undefined);
+  const refused = [[2, 2, 0, 'refused'], [2, 3, 0, 'refused']], meter = withRow(meterOf({ ...f, open: run.open, guardianBrief: run.guardianBrief }, [12000, 6000, 6000, 5000], { killed: refused }), codeReviewed(f));
+  const settled = settleBatch({ ...f.common, meter, rules: loadRetryRules(f.common) });
+  assert.equal(settled.errors, undefined, JSON.stringify(settled.errors));
+  assert.deepEqual(settled.calls.map(call => [call.ticket, call.duty, call.agentId]), [['TK-9', 'exec', 'wf_1-exec0'], ['TK-9', 'check', 'wf_1-check0'], [first, 'check', 'wf_1-check1'], [null, 'guard', 'wf_1-guard']]);
+  assert.deepEqual(settled.findings.filter(finding => finding.code === 'CALL_ABANDONED').map(({ ticket: id, duty, agentId }) => [id, duty, agentId]), [[first, 'check', 'wf_1-killed0'], [null, 'guard', 'wf_1-killed1']]);
+});
+
 test('settlement journals the check the engine rejected as a fail, though the checker said pass', async t => {
   const { f, again } = await archived(t), ungrounded = { pass: true, staticPass: true, e2ePass: true, summary: 'ok', commandsRun: [], failures: [] };
   const run = await engineRun(f, [again('US-01')], {}, {}, { verifier: () => ungrounded });

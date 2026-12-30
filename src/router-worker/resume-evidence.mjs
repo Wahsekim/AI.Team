@@ -128,10 +128,11 @@ const holds = (relation, result) => { try { return relation(result) === true; } 
 export const brokenRelations = result => Object.keys(RELATIONS).filter(name => !holds(RELATIONS[name], result));
 
 // `calls` is what the meter showed, absent without one: a replayed call had finished, and a call was cut at the first live call or before it.
+// `startedBefore` names the call made next after a refused agent, when that is another call than its own.
 function meterAgrees({ result, findings, calls }) {
   const made = madeOf(result), live = made.findIndex(figure => figure.tokens > 0), same = (a, b) => a.ticket === b.ticket && a.duty === b.duty && a.attempt === b.attempt;
   return !calls || (calls.length === made.length && calls.every((call, i) => same(call, made[i]) && (made[i].tokens !== null || call.finished === true))
-    && findings.filter(finding => finding.code === 'CALL_ABANDONED').every(cut => made.findIndex(figure => same(cut, figure)) <= live));
+    && findings.filter(finding => finding.code === 'CALL_ABANDONED').every(cut => made.findIndex(figure => same(cut.startedBefore ?? cut, figure)) <= live));
 }
 // The engine's own findings and no other: any other list may hold a ground of the Guardian's own.
 const onlyTheGate = result => { const { guardian } = result, own = [...(result.guardianConsistencyFailure === null ? [] : [INCONSISTENT]), gateUnverified(result)];
