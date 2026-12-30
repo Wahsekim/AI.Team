@@ -588,3 +588,15 @@ test('in a split review the PM accepts a kept finding of one call and an unanswe
   const { external } = externalOf(join(r.f.root, EXTERNAL_FILE), r.open.runId, true, verdictsOf(r.f.root, r.open.runId), JSON.parse(r.f.read(VERDICTS_FILE)).reviews);
   assert.equal(external.problem, undefined);
 });
+
+test('a partly answered split review whose findings go to the owner: the kept one carries the last word, the unanswered one says why none came', async t => {
+  const r = await contestable(t, [continued(THREAD, ['kept']), FAILED]);
+  await objectedWith(r, 1, 2);
+  finalAs(await r.judge(), 'second-answer');
+  assert.deepEqual(r.f.lines('reviews/findings.jsonl').map(line => [line.result, line.contested]), [['escalated', undefined], ['escalated', undefined]]);
+  const archived = join(r.f.root, ARCHIVE, r.open.runId);
+  mkdirSync(archived, { recursive: true }); writeFileSync(join(archived, 'reviews.json'), r.f.read(VERDICTS_FILE)); writeFileSync(join(archived, 'external.json'), r.f.read(EXTERNAL_FILE));
+  const [kept, unanswered] = earlierFindings(r.f.root, 'code', [1, 2].map(n => ({ runId: r.open.runId, ticket: idOf(n) })));
+  assert.deepEqual([kept.lastWord, 'noAnswer' in kept], ['the reviewer kept it', false]);
+  assert.match(unanswered.noAnswer ?? '', /^not obtained: /); assert.equal('lastWord' in unanswered, false);
+});

@@ -499,7 +499,31 @@ the moves and deletes on the ticket. "before":
   describes the HEAD; the batch record names the patch;
 - tells the exec worker in its brief which paths hold the earlier attempt
   (`resumedPaths`), and to finish and verify it, not start over. The checker's
-  brief is unchanged: it verifies the work tree as it is.
+  brief is unchanged: it verifies the work tree as it is;
+- lists in the exec brief the review findings that held that work, when a
+  review held it. Each reviewer whose finding held it is included, found by the
+  walk that makes that reviewer required again
+  ([review-verdict.md](review-verdict.md), decision 14). Each finding is one JSON
+  line: `{reviewer, ticket, batch, id, rule, file, line, summary, closure,
+  result, author}`, with `lastWord` or `noAnswer` as in the reviewer's own list.
+  `author` is `accepted`, or `contested` when the PM objected to the finding or
+  left it to the owner. `closure` is absent when the record has none. A
+  rejection recorded before findings were kept gives its summary and result
+  only. The list is data and grants nothing. The goal need not repeat a finding;
+  where there is a choice of fix, one sentence of the goal says which. The list
+  counts toward `maxBriefChars` and gives way to it. Lines that do not fit are
+  left out from the end. The brief then says how many, and names the record with
+  the ticket, run and ids of each finding left out, as
+  `reviews/findings.jsonl <ticket>@<runId>: <id>, <id>`. With less room it lists
+  no line, then fewer ids and a count of the rest, and last one sentence with the
+  count, the record and the resumed ticket. When that sentence does not fit,
+  `before` and `plan-check` refuse the brief for its length, as they do for every
+  other part of a brief, and say how many characters the sentence needs. The list
+  holds at most the newest 40 findings and counts the others. Text of the record
+  is cut in the list: 1000 characters for the reviewer's answer, 512 for the
+  file, 300 for the rest. A value of the wrong type is left out. An edited copy of
+  a held patch is new work and gets no list. No reviewer's input holds this
+  list: a reviewer gets its own earlier findings only.
 
 From then on the resumed work is the ticket's own: `after` counts it in the
 ticket's changed paths (a resumed path that still holds what "before" applied

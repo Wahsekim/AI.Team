@@ -853,3 +853,10 @@ Decisions 19 to 21 were amended after ratification by the owner's decision.
 The reviewer checked the amendment: 1 HIGH finding (the prompt could carry
 content of a path the snapshot excludes) and 2 LOW findings, all accepted and
 fixed by the condition it stated; not confirmed again.
+
+## Note of 2026-12-28
+
+`reviews/findings.jsonl` (decision 12) now also keeps the `closure` of a HIGH
+finding of the first answer. It is given to the worker of a ticket that resumes
+the held work, with that finding, and to the reviewer with its own earlier
+findings (decision 14).
