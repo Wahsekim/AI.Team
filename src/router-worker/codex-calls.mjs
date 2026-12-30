@@ -5,11 +5,11 @@ import { KitError } from './kit-error.mjs';
 import { adapterOf, resolveExecutable, trusted, manifestOf, UUID } from './codex-executable.mjs';
 import { openFiles, runProcess, judge } from './codex-process.mjs';
 import { launchEnv, prepareHome, placeFoldersProblem } from './codex-home.mjs';
-import { reviewPaths, stateProblem, callOf, recordCall, settleCall, earlierResult, sealOf, sealHolds, sealGrew } from './external-call-state.mjs';
-import { answered, internal, unaccepted, refusalOf, refusedFirst, NOTHING_SPENT } from './external-call-shapes.mjs';
+import { reviewPaths, stateProblem, callOf, recordCall, settleCall, startRetry, batchFailure, discard, earlierResult, sealOf, sealHolds, sealGrew } from './external-call-state.mjs';
+import { answered, internal, unaccepted, refusalOf, refusedFirst, retriedInVain, NOTHING_SPENT } from './external-call-shapes.mjs';
 
-// ADR 0012 decisions 18 and 22: the first call of an external review and its one continuation. Each call is launched at
-// most once: the launch is recorded durably before the spawn, and a recorded call with no result when the kit comes back
+// ADR 0012 decisions 18 and 22: the first call of an external review, its one retry and its one continuation. Each is launched
+// at most once: the launch is recorded durably before the spawn, and a recorded call with no result when the kit comes back
 // is a stopped call, settled without reading its files. The caller holds the command lease of decision 5, has made the
 // snapshot in reviewPaths(...).snapshot, and names the pinned executable, the Codex home and the validator of the answer.
 const idsOf = ({ runId, reviewer, attempt, part }) => ({ runId, reviewer, attempt, ...(part === undefined ? {} : { part }) });
@@ -70,14 +70,9 @@ function firstOf(judged, files, validate) {
   return answered({ session: stream.session, usage, message: message.value, files: { stream: files.stream, last: files.last }, streamed: judged.streamed });
 }
 
-export async function firstCall(input) {
-  requireContract(input);
-  const { instance, home } = input, ids = idsOf(input), paths = reviewPaths(input), files = paths.first;
-  const unreadable = stateProblem(instance, ids.runId);
-  if (unreadable) return internal('executable', `${unreadable}; nothing is launched`);
-  const earlier = callOf(instance, ids, 'first');
-  if (earlier) return earlierResult({ instance, ids, kind: 'first', earlier });
-  const settle = (result, sealed = {}) => { settleCall(instance, ids, 'first', { result, ...sealed }, result.later === 'internal' ? result.failure : null); return result; };
+// One launch of a first answer into `files`; `settle` records its result and returns what the caller gets.
+async function launchFirst({ input, ids, paths, files, settle }) {
+  const { home } = input;
   const refused = prepareHome({ home, paths });
   if (refused) return settle(internal(refused.failure, refused.detail, NOTHING_SPENT));
   const executable = resolveExecutable({ pin: input.pin, env: launchEnv({ home, paths }), testOnlyIdentify: input.testOnlyIdentify });
@@ -88,6 +83,48 @@ export async function firstCall(input) {
   if (judged.unproved) return settle(result, { sealProblem: 'the end of the first call\'s process group was not established' });
   if (result.outcome !== 'answered') return settle(result);
   return settle(result, sealAfter({ adapter, home, thread: result.session, ids }));
+}
+const settled = (instance, ids, entry) => { settleCall(instance, ids, 'first', entry, entry.result.later === 'internal' ? entry.result.failure : null); return entry.result; };
+
+// Note of 2026-12-30 on decision 18: a first call whose answer is unusable is made once more for a caller that gives
+// `retryProblem`, which says why the review's evidence no longer allows it, or null. The bytes sent are the first call's, which
+// the disclosure check passed: kept beside its files until the retry is settled, so that a cut command can still make it.
+async function retryCall(input, ids, paths) {
+  const { instance } = input, failed = callOf(instance, ids, 'first'), files = paths.retry, buffer = keptPayload(files.payload, failed.payload);
+  const problem = failed.briefDigest !== input.briefDigest ? 'the recorded call names another brief digest than the brief'
+    : batchFailure(instance, ids.runId) ? 'an external call of the batch failed meanwhile' : !buffer ? 'the kept payload is missing or changed' : input.retryProblem();
+  if (problem) {
+    const result = settled(instance, ids, { result: internal(failed.result.failure, `${failed.result.detail}; not retried: ${problem}`, failed.result.usage), retryDue: false });
+    discard([files.payload]);
+    return result;
+  }
+  startRetry(instance, ids);
+  const settle = (result, sealed = {}) => settled(instance, ids, { result: result.outcome === 'answered' ? result : retriedInVain(failed.result, result), ...sealed });
+  const result = await launchFirst({ input: { ...input, payload: { ...failed.payload, buffer } }, ids, paths, files, settle });
+  discard([files.payload]);
+  return result;
+}
+function keptPayload(path, { sha256 }) {
+  try { const bytes = readFileSync(path); return bytesDigest(bytes) === sha256 ? bytes : null; } catch { return null; }
+}
+
+export async function firstCall(input) {
+  requireContract(input);
+  const { instance } = input, ids = idsOf(input), paths = reviewPaths(input);
+  const unreadable = stateProblem(instance, ids.runId);
+  if (unreadable) return internal('executable', `${unreadable}; nothing is launched`);
+  const earlier = callOf(instance, ids, 'first');
+  if (earlier) return earlier.retryDue ? retryCall(input, ids, paths) : earlierResult({ instance, ids, kind: 'first', earlier });
+  let due = false;
+  const result = await launchFirst({ input, ids, paths, files: paths.first, settle: (result, sealed = {}) => {
+    // A reviewer not shown ended may still be running: no second one is started beside it.
+    due = Boolean(input.retryProblem) && result.failure === 'final-message' && !sealed.sealProblem;
+    if (!due) return settled(instance, ids, { result, ...sealed });
+    writeFileSync(paths.retry.payload, input.payload.buffer);
+    settleCall(instance, ids, 'first', { result, retryDue: true });
+    return result;
+  } });
+  return due ? retryCall(input, ids, paths) : result;
 }
 
 function secondOf(judged, files, session, validate) {

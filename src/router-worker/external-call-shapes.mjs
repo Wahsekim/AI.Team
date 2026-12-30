@@ -56,6 +56,10 @@ export function refusedFirst(valid, usage) {
   const refusal = refusalOf(valid);
   return refusal === null ? null : internal('final-message', refusal, usage);
 }
+// Note of 2026-12-30 on decision 18: a retry that fails, for any class, leaves the first call's failure, with both reasons.
+export const retriedInVain = (first, retry) => internal(first.failure, `${first.detail}; its one retry failed too (${retry.failure}): ${retry.detail}`, retry.usage);
+// Each launch a recorded first call stands for, in order: the failed one its retry replaced, then itself.
+export const launchesOf = call => call?.retryOf ? [call.retryOf, call] : [call];
 export const unaccepted = (condition, detail, { failure, usage = NO_USAGE } = {}) =>
   Object.freeze({ outcome: 'unaccepted', condition, ...(failure ? { failure } : {}), detail: `${CONDITIONS[condition]}: ${detail}`, usage });
 // Decision 12's words for why a continuation gives no second answer, by its failed condition.

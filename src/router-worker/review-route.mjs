@@ -16,12 +16,12 @@ import { loginPresent, placeProblem } from './codex-home.mjs';
 import { reviewPaths, claimsOf, currentClaim, claimBrief, sealManifest, batchFailure, callOf, settleStopped, splitOf, unclaimedCalls, failBatch } from './external-call-state.mjs';
 import { FAILURES } from './external-call-shapes.mjs';
 import { CODES } from './external-evidence.mjs';
-import { makeSnapshot } from './external-snapshot.mjs';
+import { makeSnapshot, readSnapshot } from './external-snapshot.mjs';
 import { payloadInput, requiredNow } from './external-inputs.mjs';
-import { externalPayload, maskFor } from './external-payload.mjs';
+import { externalPayload, sealedLeftOut, maskFor } from './external-payload.mjs';
 import { reportSchema, firstValidator, partValidator } from './external-report.mjs';
 import { firstCall } from './codex-calls.mjs';
-import { SPLIT_ROLES, splitPayloads, splitManifest, wholeOf, splitAnswer } from './review-split.mjs';
+import { SPLIT_ROLES, splitPayloads, splitManifest, wholeOf, splitAnswer, retryDueIn } from './review-split.mjs';
 import { writeExternalEntry, externalCommand } from './lifecycle-entry.mjs';
 import { underLedger } from './ledger-lock.mjs';
 
@@ -97,11 +97,21 @@ function internalReason(route, brief, made) {
   return place ? { ...failureReason('executable', place), failure: 'executable' } : null;
 }
 
+// Why the snapshot no longer is the one the sealed manifest names, so that no retry reads it; null when it is.
+function snapshotProblem(route, brief, manifest) {
+  const paths = reviewPaths({ instance: route.instance, ...idsOf(route, brief), base: route.testOnly.base });
+  const leftOut = sealedLeftOut(manifest);
+  if (!leftOut) return 'the sealed manifest does not match its seal, so the snapshot cannot be checked';
+  try { return readSnapshot({ dir: paths.snapshot, productRoot: route.product, teamRoot: route.instance, leftOut, unheld: manifest.unheld ?? null }).digest === manifest.snapshot.digest ? null : 'the snapshot changed since the first call'; }
+  catch (error) { return `the snapshot cannot be read (${causeOf(error, maskFor({ productRoot: route.product, teamRoot: route.instance, scratch: paths.place }))})`; }
+}
 // `part`: one call of a split review, as its manifest names it, with its number; absent for a review made in one call.
+// `payload` is absent for a call an earlier command recorded.
 function callInput(route, brief, payload, part) {
   const { instance, batch, reviewer, setting, testOnly } = route;
+  const manifest = currentClaim(instance, idsOf(route, brief), brief.briefDigest)?.manifest;
   return { instance, runId: batch.runId, reviewer, attempt: brief.attempt, base: testOnly.base, home: setupPaths(instance, testOnly.base).home, pin: readPin(instance, testOnly.base).pin,
-    payload, schema: reportSchema, validate: part ? partValidator(brief, part, route.product) : firstValidator(brief, route.product, wholeOf(payload?.manifest)), timeoutSeconds: setting.timeoutSeconds, briefDigest: brief.briefDigest, part: part?.number,
+    payload, schema: reportSchema, validate: part ? partValidator(brief, part, route.product) : firstValidator(brief, route.product, wholeOf(manifest)), retryProblem: () => snapshotProblem(route, brief, manifest), timeoutSeconds: setting.timeoutSeconds, briefDigest: brief.briefDigest, part: part?.number,
     testOnlyIdentify: testOnly.identify, testOnlyProcess: testOnly.process };
 }
 
@@ -151,13 +161,16 @@ function recordAnswer(route, brief, claim, answer) {
 const afterCall = (route, brief, claim, result) => result.outcome === 'answered' ? recordAnswer(route, brief, claim, result)
   : fallBack(route, brief, claim, failureReason(result.failure, result.detail));
 
-// What a claim left when the command that made it ended: nothing is launched again.
+// What a claim left when the command that made it ended: nothing is launched again but a retry still due.
 async function complete(route, brief, claim) {
   if (claim.route === 'internal') return internalBrief(route, brief, claim.reason);
   const split = splitOf(route.instance, idsOf(route, brief));
   if (split ? !split.calls.some(Boolean) : !callOf(route.instance, idsOf(route, brief), 'first'))
     return fallBack(route, brief, claim, contextReason(CODES.UNCERTAIN, 'the kit stopped after the claim and before the call was launched; nothing was sent'));
-  return afterCall(route, brief, claim, split ? splitAnswer({ ...split, brief }) : await firstCall(callInput(route, brief)));
+  if (!split) return afterCall(route, brief, claim, await firstCall(callInput(route, brief)));
+  const number = retryDueIn(split);
+  if (number) await firstCall(callInput(route, brief, undefined, { ...split.parts[number - 1], number }));
+  return afterCall(route, brief, claim, splitAnswer({ ...splitOf(route.instance, idsOf(route, brief)), brief }));
 }
 // Decision 18: a split review whose calls were launched and whose saved answers do not all stand is a failed external review: a kill
 // between two calls is a timeout, as one during a call. Settled before any brief is routed, so that the next one, of whatever
@@ -167,7 +180,7 @@ function settleSplit(context) {
   for (const reviewer of SPLIT_ROLES) for (const brief of briefsOf(instance, reviewer, batch.runId)) {
     const route = { ...context, reviewer }, ids = idsOf(route, brief), claim = currentClaim(instance, ids, brief.briefDigest), split = claim?.route === 'external' ? splitOf(instance, ids) : null;
     const judged = verdictsOf(instance, batch.runId).some(entry => entry.reviewer === reviewer && entry.briefAttempt === brief.attempt);
-    if (!split || !(judged || split.calls.some(Boolean))) continue;
+    if (!split || !(judged || split.calls.some(Boolean)) || retryDueIn(split)) continue;
     const answer = splitAnswer({ ...split, brief });
     if (answer.outcome === 'answered') continue;
     const detail = judged ? `the review was judged, and its saved calls no longer give that answer: ${answer.cause}` : answer.detail;

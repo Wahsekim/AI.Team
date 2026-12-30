@@ -65,9 +65,15 @@ function failureOf(part, call, brief) {
   if (!call) return internal('timeout', 'no such call is recorded: the kit stopped between two calls, or the record was lost');
   const { result } = call;
   if (!result) return STOPPED.first.result;
-  if (result.outcome !== 'answered') return result;
+  if (result.outcome !== 'answered') return call.retryDue ? { ...result, detail: `${result.detail}; not retried: the kit stopped before the retry, with a later call not launched` } : result;
   if (call.briefDigest !== brief.briefDigest) return internal('final-message', 'the recorded call names another brief digest than the brief', result.usage);
   return refusedFirst(partValidator(brief, part)(result.message), result.usage);
+}
+// The number of the call whose retry can still complete the split review of a command that was cut, or null: every other call
+// answered. With one never launched, the kit stopped between two calls, and the review is over.
+export function retryDueIn({ calls }) {
+  const due = calls.findIndex(call => call?.retryDue);
+  return due !== -1 && calls.every((call, i) => i === due || call?.result?.outcome === 'answered') ? due + 1 : null;
 }
 // The only way to the one first answer of a split review, right after its calls and at any later time: `parts` and `calls` are
 // splitIn's, `brief` the sealed brief record. Every call answered and its saved report passes for its own tickets, or the

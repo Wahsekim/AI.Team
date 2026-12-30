@@ -23,6 +23,7 @@ const ALLOWED = [
   ['src/router-worker/review-route.mjs', 'return { instance, runId: batch.runId, reviewer, attempt: brief.attempt, base: testOnly.base, home: setupPaths(instance, testOnly.base).home, pin: readPin(instance, testOnly.base).pin,'],
   ['src/router-worker/review-route.mjs', 'testOnlyIdentify: testOnly.identify, testOnlyProcess: testOnly.process };'],
   ['src/router-worker/review-route.mjs', 'const paths = reviewPaths({ instance: route.instance, ...idsOf(route, brief), base: route.testOnly.base });'],
+  ['src/router-worker/review-route.mjs', 'const paths = reviewPaths({ instance: route.instance, ...idsOf(route, brief), base: route.testOnly.base });'],
   ['src/router-worker/review-route.mjs', 'const claim = { seq: 1, route: \'external\', provider: \'codex\', briefDigest: brief.briefDigest, claimedAt: now(), setupBase: setupBase(route.testOnly.base) };'],
   ['src/router-worker/review-route.mjs', 'export async function routeBrief({ teamRoot, instanceRoot, reviewer, tickets = [], dispatch = false, testOnly = {} }) {'],
   ['src/router-worker/review-route.mjs', 'const setting = instance && batch ? settingOf(batch, testOnly) : null;'],
