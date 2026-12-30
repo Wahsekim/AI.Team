@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { appendFileSync, existsSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { transcriptOf, reportOf } from './fixtures/router-worker/review.mjs';
-import { GATE, STRAY, HIGH, answered, briefOf, briefsMade, close, finish, pastIn, pastsIn, ready, returned, running, said, bounded } from './fixtures/router-worker/chain.mjs';
+import { GATE, STRAY, HIGH, answered, briefOf, briefsMade, close, finish, pastIn, pastsIn, ready, returned, routed, running, said, bounded } from './fixtures/router-worker/chain.mjs';
 
 const RECORD = 'reviews/passed-stops.jsonl';
 const recorded = f => existsSync(join(f.root, RECORD)) ? f.read(RECORD).split('\n').filter(Boolean).map(line => JSON.parse(line)) : [];
@@ -21,8 +21,8 @@ async function settled(t) {
   return { f, runId, past };
 }
 // A batch whose first brief had a failed command that was passed, and whose report was then judged.
-async function briefPassed(t, change) {
-  const { f, runId } = await returned(t, { commands: GATE, after: true }); writeFileSync(join(f.base, 'gate-fails'), '');
+async function briefPassed(t, change, external = false) {
+  const { f, runId } = await returned(t, { commands: GATE, after: true }); if (external) routed(f); writeFileSync(join(f.base, 'gate-fails'), '');
   const past = pastIn(close(f)); assert.match(past, /^brief-code:/);
   const passed = close(f, '--past', past); assert.equal(passed.status, 0, said(passed));
   const made = briefOf(f); f.judge('code', transcriptOf(f, made, { report: change(reportOf(made)) }));
@@ -61,6 +61,16 @@ test('close ignores a value it passed for a brief that is judged, and that value
   assert.equal(briefsMade(f), 2); assert.equal(stop.status, 2, said(stop)); assert.match(stop.stdout, /STOPPED at brief-code \(verification-failed\)/);
   ignored(stop, past); assert.notEqual(pastIn(stop), past); assert.doesNotMatch(stop.stdout, /--- prompt for/);
   assert.deepEqual(recorded(f).map(line => line.past), [past]);
+});
+
+test('with the external route on, a value passed for a judged brief dispatches no review on the next brief, made or found unclaimed', async t => {
+  const { f, past } = await briefPassed(t, report => ({ ...report, items: [] }), true);
+  for (const at of ['made', 'found']) {
+    const stop = close(f, '--past', past);
+    assert.equal(briefsMade(f), 2, at); assert.equal(stop.status, 2, said(stop)); assert.match(stop.stdout, /STOPPED at brief-code \(verification-failed\)/);
+    ignored(stop, past); assert.notEqual(pastIn(stop), past); assert.doesNotMatch(stop.stdout, /--- prompt for/);
+  }
+  assert.match(close(f, '--past', pastIn(close(f))).stdout, /--- prompt for/, 'its own value sends it');
 });
 
 test('a passed stop is recorded once, and not by a command that refuses first', async t => {

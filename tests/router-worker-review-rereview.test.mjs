@@ -486,6 +486,29 @@ test('a record is read as data: text is one bounded line, a field that is not te
   assert.deepEqual(second, { ...base, rule: SECRET, file: PATH, line: 3, closure: `c?${'c'.repeat(298)}`, result: 'accepted-by-author', author: 'contested', lastWord: `w?w${'w'.repeat(997)}` });
 });
 
+test('an identifier of a record longer than its bound is left out of the worker\'s list, not cut into the same text as another', async t => {
+  const f = live(t), one = await heldOnce(f, () => sealFailing(f, 'security', 'US-01', SECRET)), [kept] = f.lines(FINDINGS_FILE);
+  const written = entries => writeFileSync(join(f.root, FINDINGS_FILE), entries.map(entry => JSON.stringify(entry) + '\n').join(''));
+  const over = n => ({ ...kept, id: `${'i'.repeat(300)}${n}`, rule: `${'r'.repeat(300)}${n}`, file: `${'f'.repeat(512)}${n}` }), base = secretIn(one.runId), { id, rule, file, ...rest } = base;
+  written([over(1), over(2)]);
+  const long = heldFor(f, one.held);
+  assert.deepEqual(linesOf(long), [rest, rest]); assert.deepEqual(long.findings.map(entry => entry.id), [null, null]);
+  const most = { id: 'i'.repeat(300), rule: 'r'.repeat(300), file: 'f'.repeat(512) };
+  written([{ ...kept, ...most }]);
+  const fits = heldFor(f, one.held);
+  assert.deepEqual(linesOf(fits), [{ ...base, ...most }]); assert.equal(fits.findings[0].id, most.id);
+});
+
+test('a finding whose text was cut at a space reaches the reviewer and the worker as it is recorded', async t => {
+  const cutAtSpace = `${'c'.repeat(299)} and more`, f = live(t);
+  const one = await heldOnce(f, () => { const made = f.brief('security'); assert.equal(f.judge('security', transcriptOf(f, made, { report: failing(reportOf(made), 'US-01', SECRET, { risk: cutAtSpace, closure: cutAtSpace }) })).outcome, 'accepted'); });
+  const [{ summary, closure }] = f.lines(FINDINGS_FILE);
+  assert.deepEqual([summary, closure], [cutAtSpace.slice(0, 300), cutAtSpace.slice(0, 300)]);
+  const { open } = await resumeIn(f, 'US-02', one.held), expected = secretIn(one.runId, { summary, closure }), { reviewer, author, ...own } = expected;
+  assert.deepEqual(workerFindings(open), [expected]);
+  assert.ok(f.brief('security').brief.split('\n').includes(JSON.stringify(own)), 'the reviewer\'s line holds the text as written');
+});
+
 test('the brief of a ticket that resumes nothing is the one compiled without the findings field, in a team whose record holds findings', async t => {
   const f = live(t);
   await heldOnce(f, () => sealFailing(f, 'security', 'US-01', SECRET));

@@ -25,8 +25,9 @@ without it has no packages, and every batch runs as before.
 | `verificationCommands` | Optional. The commands a ticket of the package runs when it lists none of its own |
 | `interfaces` | Optional. Glob patterns of the product (`**/` any folders, `*` and `?` inside one, case ignored, as in the review triggers) naming the files outside the package's folder that it builds against |
 
-`before` reads the file and the conventions files once, after the review list.
-It refuses, naming the file and the fix, a file that is not JSON, holds another
+`before` reads the file and the conventions files after the review list; the plan
+checks read them too when a ticket names a package.
+It refuses, naming the file and the fix, a file that cannot be read, is not JSON, holds another
 key, or breaks a rule above. With the file read, it refuses:
 
 - a ticket's `package` when the team has no packages file, or the name is not
