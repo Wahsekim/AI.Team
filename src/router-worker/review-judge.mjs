@@ -274,8 +274,8 @@ function lowOf(id, brief, rows, { low }, gap) {
 // What the reviewer says of a ticket: its finding, or for an AMBER without one, its LOW concerns. An earlier kit's brief asked for them as text.
 const sayingOf = (item, low) => said(item?.finding) || (item?.verdict === 'AMBER' ? (low ?? []).map(entry => said(entry.concern ?? entry)).join('; ') : '');
 
-// A HIGH finding's identity (ADR 0012, decision 12), where it points and its one-line summary.
-export const findingKey = (brief, reviewer, ticket, entry) => ({ runId: brief.runId, reviewer, briefAttempt: brief.attempt, ticket, id: entry?.id, rule: entry?.rule, file: said(entry?.file, Infinity), line: entry?.line, summary: said(entry?.risk) });
+// A HIGH finding's identity (ADR 0012, decision 12), where it points, its one-line summary and what would close it.
+export const findingKey = (brief, reviewer, ticket, entry) => ({ runId: brief.runId, reviewer, briefAttempt: brief.attempt, ticket, id: entry?.id, rule: entry?.rule, file: said(entry?.file, Infinity), line: entry?.line, summary: said(entry?.risk), ...(said(entry?.closure) ? { closure: said(entry.closure) } : {}) });
 // ADR 0011, decision 13, with the owner's answer of 2026-11-20: only a failed rule rejects a ticket, a RED verdict
 // must coincide with one, and decision 19: each failed rule comes with a fix and a proposed control. A batch review reports
 // in schema 2 (ADR 0012, decisions 2 and 3): the fix and control go with each HIGH finding, and each item lists its LOW findings.

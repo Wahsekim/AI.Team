@@ -18,7 +18,7 @@ const gitCommandsOf = ticket => [
   ...(ticket.deletes ?? []).map(path => `git --literal-pathspecs rm -q -- "${path}"`)];
 
 // The compiler input of one ticket, built from what the PM wrote and what the team's mode profile holds.
-function inputOf(ticket, { batch, profile, wrappers, product, productRoot, searchScript, limits, allPaths, gitCommands, resumedPaths, ranBefore, pkg, rules }) {
+function inputOf(ticket, { batch, profile, wrappers, product, productRoot, searchScript, limits, allPaths, gitCommands, resumedPaths, heldFindings, ranBefore, pkg, rules }) {
   const staffing = profile.staffing, tools = staffing.exec.tools, repoId = profile.spec.project.slug;
   const amounts = Object.fromEntries(INPUT_ESTIMATE.map(key => [key, ticket.estimate[key]]));
   const policy = { schemaVersion: 1, mode: 'router-worker', approvalRef: ref('mode-switch', profile.confirmedProposal ?? profile.specDigest), stackRef: ref('team-spec', profile.spec),
@@ -29,7 +29,7 @@ function inputOf(ticket, { batch, profile, wrappers, product, productRoot, searc
   return { schemaVersion: 1,
     ticket: { id: ticket.id, title: ticket.title, goal: ticket.goal, acceptance: ticket.acceptance, acceptanceRef: ref('acceptance', ticket.acceptance), isCodeShipping: true, deliveryRequired: false, riskFlags: ticket.riskFlags ?? [], ...(ticket.readFirst ? { readFirst: ticket.readFirst } : {}) },
     mandate: { ticketId: ticket.id, repoId, approvalRef: ref('batch-ticket', ticket), policyDigest: digest(policy), allowedWritePaths: ticket.paths, allowedTools: tools,
-      budgetTokens: limits.authorizationPerTicket, stopConditions: STOP, ...(gitCommands.length ? { gitCommands } : {}), ...(resumedPaths ? { resumedPaths } : {}), ...(ranBefore ? { ranBefore } : {}), ...(ticket.verificationCommands ? { verificationCommands: ticket.verificationCommands } : {}),
+      budgetTokens: limits.authorizationPerTicket, stopConditions: STOP, ...(gitCommands.length ? { gitCommands } : {}), ...(resumedPaths ? { resumedPaths } : {}), ...(heldFindings ? { heldFindings } : {}), ...(ranBefore ? { ranBefore } : {}), ...(ticket.verificationCommands ? { verificationCommands: ticket.verificationCommands } : {}),
       ...(ticket.setupCommands ? { setupCommands: ticket.setupCommands } : {}),
       ...(pkg ? { package: { name: pkg.name, dir: pkg.dir, interfaces: pkg.interfaces, ...(pkg.conventions ? { conventions: pkg.conventions } : {}) } } : {}) },
     proposal: { assignmentId: `${ticket.id}.exec.1`, checkAssignmentId: `${ticket.id}.check.1`, duty: 'exec', attempt: 1, sessionRef: null, continuationOf: null,

@@ -89,7 +89,9 @@ const BEFORE = 'sha256:926e00cf8eb6fa100ce179cec255fad4b482ac96b8e2dffa0ee15374a
 
 test('review-brief prints and records byte for byte what it did before this change', async t => {
   const big = Array.from({ length: 2000 }, (_, i) => `// line ${i + 1} of a large synthetic module\n`).join('');
-  const { f, runs } = await resumedBatch(t, { plainBody: big });
+  const { f, runs } = await resumedBatch(t, { plainBody: big }), findingsFile = join(f.root, 'reviews/findings.jsonl');
+  // As a kit that kept no closure wrote the line.
+  writeFileSync(findingsFile, f.lines('reviews/findings.jsonl').map(({ closure, ...line }) => JSON.stringify(line) + '\n').join(''));
   const cli = spawnSync(process.execPath, [join(f.kit, 'scripts/rw-batch.mjs'), 'review-brief', '--reviewer', 'security', '--instance', f.root], { encoding: 'utf8' });
   assert.equal(cli.status, 0, cli.stderr); assert.equal(cli.stderr, '');
   const review = readFileSync(join(f.root, REVIEW_FILE('security')), 'utf8'), record = JSON.parse(review).entries.at(-1);
@@ -121,6 +123,11 @@ test('over the diff cap, a resumed ticket\'s payload input holds its held patch 
   assert.deepEqual(input.earlierFindings.map(item => item.id), ['S-US-01-1']);
   const quoted = brief.slice(brief.indexOf(EARLIER), brief.indexOf('\n## Diff from')).split('\n').filter(line => line.startsWith('{')).map(line => JSON.parse(line));
   assert.deepEqual(input.earlierFindings.map(({ reviewer, ...rest }) => rest), quoted, 'the same findings the internal brief quotes');
+  assert.ok(quoted.every(item => item.closure), 'with what closes each');
+  const { brief: worker } = openBatch(f.kit, f.root).batch.args.plan[0], sent = externalPayload(input);
+  assert.equal(sent.route, 'external', JSON.stringify(sent.reasons));
+  assert.ok(worker.includes('A-US-01-1') && worker.includes('S-US-01-1'), 'the worker gets the findings of both roles');
+  for (const text of [brief, sent.buffer.toString('utf8')]) assert.ok(text.includes('S-US-01-1') && !text.includes('A-US-01-1'), 'a reviewer\'s input holds no other role\'s finding');
 });
 
 test('a snapshot read back has makeSnapshot\'s digest, and a changed file changes it', t => {

@@ -19,7 +19,7 @@ const same = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
 export const linesOf = path => { let text; try { text = readFileSync(path, 'utf8'); } catch { return []; } return text.split('\n').filter(Boolean).map(line => { try { return JSON.parse(line); } catch { return null; } }).filter(Boolean); };
 const append = (path, rows) => { if (rows.length) appendToLedger(path, rows.map(row => JSON.stringify(row) + '\n').join('')); };
 
-const contested = finding => finding.contested !== undefined || ['withdrawn', 'lowered', 'escalated'].includes(finding.result);
+export const contested = finding => finding.contested !== undefined || ['withdrawn', 'lowered', 'escalated'].includes(finding.result);
 const fileIn = (productRoot, file) => relative(productRoot, resolve(productRoot, String(file).replace(/:\d+$/, '')));
 // Whether two rejections go to the owner. `own`: the finding lines of their tickets in the two batches. A rejection without one was
 // written before findings were kept: it proves neither case, and escalates.

@@ -330,7 +330,11 @@ was counted:
   line gives the least a run again would add, so leave that room in a ticket
   close to the limit. A replan of full length adds about 600 characters more.
 - `a run again, counted with what the earlier run left`: the count holds the
-  paths of the resumed patch, the earlier runs and the `replan`.
+  paths of the resumed patch, the earlier runs and the `replan`. When a review
+  held the resumed work, the line goes on with `exec lists the 2 findings that
+  held the work it resumes: do not repeat them in the goal`, or with how many of
+  them it lists when the limit leaves no room for all. A brief with no room
+  even to name them is refused.
 - `a run again, not counted: ...`: the patch cannot be used, the patch or
   another saved patch cannot be read (the line then gives the system's error
   code), or the ticket ran before and carries no `replan`. `before` refuses the ticket for that, and the length is

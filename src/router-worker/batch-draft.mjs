@@ -54,7 +54,7 @@ const RULES = Object.fromEntries(Object.entries(RULE_FILES).map(([name, path]) =
 const previewsOf = ({ instance, batch, entries, records, ...given }) => {
   const shared = { ...given, batch, rules: RULES, wrappers: WRAPPERS, product: { head: '0'.repeat(40) }, searchScript: searchScriptOf(join(instance, 'kit')), allPaths: [...new Set(batch.tickets.flatMap(ticket => ticket.paths))].sort() }, againOf = runsAgain({ instance, productRoot: given.productRoot, records });
   return entries.filter(Boolean).map(({ ticket, pkg }) => {
-    const again = againOf(ticket), input = inputOf(ticket, { ...shared, gitCommands: gitCommandsOf(ticket), resumedPaths: again.resumedPaths, ranBefore: again.ranBefore, pkg });
+    const again = againOf(ticket), input = inputOf(ticket, { ...shared, gitCommands: gitCommandsOf(ticket), resumedPaths: again.resumedPaths, heldFindings: again.heldFindings, ranBefore: again.ranBefore, pkg });
     return { ticket, again, limit: input.policy.maxBriefChars, preview: compile(input, { standingBatch: true }) };
   });
 };
