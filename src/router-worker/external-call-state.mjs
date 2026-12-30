@@ -151,10 +151,14 @@ export function unclaimedCalls(instance, { runId, reviewer }) {
   return [...launched].filter(attempt => !state.claims?.[claimKey({ reviewer, attempt })]?.length).sort((a, b) => a - b);
 }
 
-// Under the lease, before a routed brief: a call the kit stopped before settling it is settled as stopped.
+// Under the lease, before a routed brief: a call the kit stopped before settling it is settled as stopped, and a payload kept
+// for a retry that is no longer due, or never was on record, is removed.
 export function settleStopped(instance, runId) {
-  for (const { reviewer, attempt, kind, part, call } of callsIn(stored(instance, runId).state))
-    if (!call.result || call.stopped) earlierResult({ instance, ids: { runId, reviewer, attempt, part }, kind, earlier: call });
+  for (const { reviewer, attempt, kind, part, call } of callsIn(stored(instance, runId).state)) {
+    const ids = { runId, reviewer, attempt, part };
+    if (!call.result || call.stopped) earlierResult({ instance, ids, kind, earlier: call });
+    if (kind === 'first' && !call.retryDue) discard([reviewPaths({ instance, ...ids }).retry.payload]);
+  }
 }
 
 const isDir = path => lstatSync(path, { throwIfNoEntry: false })?.isDirectory() === true;

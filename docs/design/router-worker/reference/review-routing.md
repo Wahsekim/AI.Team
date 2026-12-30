@@ -325,11 +325,15 @@ of its setting. Any other batch does not route: `review-brief`, `review` and
     both calls is counted, and the settlement lists both.
   - Until the retry is on record the call holds `retryDue`, and the payload is
     kept beside the call's files. The next `review-brief` after a kill there
-    makes the retry. It does not when the payload or the snapshot changed, or
-    when another call of the batch failed meanwhile. A kill after the retry was
+    makes the retry. It does not when the payload is not the one the sealed
+    manifest names, when the snapshot changed, or when the platform has no
+    reviewer profile. It also does not when another call failed meanwhile in a
+    class that sends the later calls of the batch internal. A failure as
+    `context` or `not-checked` leaves the retry due. A kill after the retry was
     recorded makes no third call.
   - In a split review only the failed call is made again. After a kill it is
-    made only when every other call had answered.
+    made only when every other call had answered and its saved answer still
+    passes.
 - **A `code` review in several calls** (`src/router-worker/review-split.mjs`; ADR
   0011 and ADR 0012, amendments of 2026-12-25). When the whole payload of a
   `code` review of two or more tickets is over `maxPromptBytes`, and that is its

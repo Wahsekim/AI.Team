@@ -88,24 +88,29 @@ const settled = (instance, ids, entry) => { settleCall(instance, ids, 'first', e
 
 // Note of 2026-12-30 on decision 18: a first call whose answer is unusable is made once more for a caller that gives
 // `retryProblem`, which says why the review's evidence no longer allows it, or null. The bytes sent are the first call's, which
-// the disclosure check passed: kept beside its files until the retry is settled, so that a cut command can still make it.
+// the disclosure check passed: kept beside its files until the retry is settled, so that a cut command can still make it, and
+// held to `sealedPayload`, what the claim's sealed manifest names for this call.
 async function retryCall(input, ids, paths) {
-  const { instance } = input, failed = callOf(instance, ids, 'first'), files = paths.retry, buffer = keptPayload(files.payload, failed.payload);
+  const { instance } = input, failed = callOf(instance, ids, 'first'), files = paths.retry, buffer = keptPayload(files.payload, failed.payload, input.sealedPayload);
   const problem = failed.briefDigest !== input.briefDigest ? 'the recorded call names another brief digest than the brief'
-    : batchFailure(instance, ids.runId) ? 'an external call of the batch failed meanwhile' : !buffer ? 'the kept payload is missing or changed' : input.retryProblem();
-  if (problem) {
-    const result = settled(instance, ids, { result: internal(failed.result.failure, `${failed.result.detail}; not retried: ${problem}`, failed.result.usage), retryDue: false });
-    discard([files.payload]);
-    return result;
-  }
+    : batchFailure(instance, ids.runId) ? 'an external call of the batch failed meanwhile' : !buffer ? 'the kept payload or its record is missing, or is not what the sealed manifest names' : input.retryProblem();
+  if (problem) return dropRetry(instance, ids, problem);
   startRetry(instance, ids);
   const settle = (result, sealed = {}) => settled(instance, ids, { result: result.outcome === 'answered' ? result : retriedInVain(failed.result, result), ...sealed });
-  const result = await launchFirst({ input: { ...input, payload: { ...failed.payload, buffer } }, ids, paths, files, settle });
+  const result = await launchFirst({ input: { ...input, payload: { ...input.sealedPayload, buffer } }, ids, paths, files, settle });
   discard([files.payload]);
   return result;
 }
-function keptPayload(path, { sha256 }) {
-  try { const bytes = readFileSync(path); return bytesDigest(bytes) === sha256 ? bytes : null; } catch { return null; }
+function keptPayload(path, recorded, sealed) {
+  if (!sealed || recorded?.sha256 !== sealed.sha256 || recorded.bytes !== sealed.bytes) return null;
+  try { const bytes = readFileSync(path); return bytesDigest(bytes) === sealed.sha256 ? bytes : null; } catch { return null; }
+}
+// A retry due that is not made: the first failure stands, with its consequence for the batch.
+export function dropRetry(instance, ids, problem) {
+  const { result: failed } = callOf(instance, ids, 'first');
+  const result = settled(instance, ids, { result: internal(failed.failure, `${failed.detail}; not retried: ${problem}`, failed.usage), retryDue: false });
+  discard([reviewPaths({ instance, ...ids }).retry.payload]);
+  return result;
 }
 
 export async function firstCall(input) {

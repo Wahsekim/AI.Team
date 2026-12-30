@@ -20,7 +20,7 @@ import { makeSnapshot, readSnapshot } from './external-snapshot.mjs';
 import { payloadInput, requiredNow } from './external-inputs.mjs';
 import { externalPayload, sealedLeftOut, maskFor } from './external-payload.mjs';
 import { reportSchema, firstValidator, partValidator } from './external-report.mjs';
-import { firstCall } from './codex-calls.mjs';
+import { firstCall, dropRetry } from './codex-calls.mjs';
 import { SPLIT_ROLES, splitPayloads, splitManifest, wholeOf, splitAnswer, retryDueIn } from './review-split.mjs';
 import { writeExternalEntry, externalCommand } from './lifecycle-entry.mjs';
 import { underLedger } from './ledger-lock.mjs';
@@ -111,7 +111,8 @@ function callInput(route, brief, payload, part) {
   const { instance, batch, reviewer, setting, testOnly } = route;
   const manifest = currentClaim(instance, idsOf(route, brief), brief.briefDigest)?.manifest;
   return { instance, runId: batch.runId, reviewer, attempt: brief.attempt, base: testOnly.base, home: setupPaths(instance, testOnly.base).home, pin: readPin(instance, testOnly.base).pin,
-    payload, schema: reportSchema, validate: part ? partValidator(brief, part, route.product) : firstValidator(brief, route.product, wholeOf(manifest)), retryProblem: () => snapshotProblem(route, brief, manifest), timeoutSeconds: setting.timeoutSeconds, briefDigest: brief.briefDigest, part: part?.number,
+    payload, schema: reportSchema, validate: part ? partValidator(brief, part, route.product) : firstValidator(brief, route.product, wholeOf(manifest)), timeoutSeconds: setting.timeoutSeconds, briefDigest: brief.briefDigest, part: part?.number,
+    sealedPayload: (part ?? manifest)?.payload, retryProblem: () => platformProblem(testOnly.platform) ?? snapshotProblem(route, brief, manifest),
     testOnlyIdentify: testOnly.identify, testOnlyProcess: testOnly.process };
 }
 
@@ -168,20 +169,22 @@ async function complete(route, brief, claim) {
   if (split ? !split.calls.some(Boolean) : !callOf(route.instance, idsOf(route, brief), 'first'))
     return fallBack(route, brief, claim, contextReason(CODES.UNCERTAIN, 'the kit stopped after the claim and before the call was launched; nothing was sent'));
   if (!split) return afterCall(route, brief, claim, await firstCall(callInput(route, brief)));
-  const number = retryDueIn(split);
-  if (number) await firstCall(callInput(route, brief, undefined, { ...split.parts[number - 1], number }));
+  const due = retryDueIn(split, brief);
+  if (due) await firstCall(callInput(route, brief, undefined, { ...split.parts[due.number - 1], number: due.number }));
   return afterCall(route, brief, claim, splitAnswer({ ...splitOf(route.instance, idsOf(route, brief)), brief }));
 }
 // Decision 18: a split review whose calls were launched and whose saved answers do not all stand is a failed external review: a kill
 // between two calls is a timeout, as one during a call. Settled before any brief is routed, so that the next one, of whatever
-// reviewer, is internal; no call is launched for it.
+// reviewer, is internal; no call is launched for it. A retry still due is left to its reviewer's route when it can complete the review.
 function settleSplit(context) {
   const { instance, batch } = context;
   for (const reviewer of SPLIT_ROLES) for (const brief of briefsOf(instance, reviewer, batch.runId)) {
-    const route = { ...context, reviewer }, ids = idsOf(route, brief), claim = currentClaim(instance, ids, brief.briefDigest), split = claim?.route === 'external' ? splitOf(instance, ids) : null;
+    const route = { ...context, reviewer }, ids = idsOf(route, brief), claim = currentClaim(instance, ids, brief.briefDigest), recorded = claim?.route === 'external' ? splitOf(instance, ids) : null;
     const judged = verdictsOf(instance, batch.runId).some(entry => entry.reviewer === reviewer && entry.briefAttempt === brief.attempt);
-    if (!split || !(judged || split.calls.some(Boolean)) || retryDueIn(split)) continue;
-    const answer = splitAnswer({ ...split, brief });
+    const due = recorded && retryDueIn(recorded, brief);
+    if (!recorded || !(judged || recorded.calls.some(Boolean)) || (due && !due.problem)) continue;
+    if (due) dropRetry(instance, { ...ids, part: due.number }, due.problem);
+    const answer = splitAnswer({ ...splitOf(instance, ids), brief });
     if (answer.outcome === 'answered') continue;
     const detail = judged ? `the review was judged, and its saved calls no longer give that answer: ${answer.cause}` : answer.detail;
     claimInternal(route, brief, failureReason(answer.failure, detail), { supersedes: claim.seq, failure: answer.later === 'internal' ? answer.failure : null });

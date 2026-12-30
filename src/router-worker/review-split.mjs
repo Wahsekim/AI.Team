@@ -65,15 +65,17 @@ function failureOf(part, call, brief) {
   if (!call) return internal('timeout', 'no such call is recorded: the kit stopped between two calls, or the record was lost');
   const { result } = call;
   if (!result) return STOPPED.first.result;
-  if (result.outcome !== 'answered') return call.retryDue ? { ...result, detail: `${result.detail}; not retried: the kit stopped before the retry, with a later call not launched` } : result;
+  if (result.outcome !== 'answered') return result;
   if (call.briefDigest !== brief.briefDigest) return internal('final-message', 'the recorded call names another brief digest than the brief', result.usage);
   return refusedFirst(partValidator(brief, part)(result.message), result.usage);
 }
-// The number of the call whose retry can still complete the split review of a command that was cut, or null: every other call
-// answered. With one never launched, the kit stopped between two calls, and the review is over.
-export function retryDueIn({ calls }) {
+// The call of a split review whose retry was due when its command was cut, by number, or null. It can still complete the review
+// when every other call gives an answer to judge; else `problem` names the first that gives none, and the review is over.
+export function retryDueIn({ parts, calls }, brief) {
   const due = calls.findIndex(call => call?.retryDue);
-  return due !== -1 && calls.every((call, i) => i === due || call?.result?.outcome === 'answered') ? due + 1 : null;
+  if (due === -1) return null;
+  const failures = parts.map((part, i) => i === due ? null : failureOf(part, calls[i], brief)), lost = failures.findIndex(Boolean);
+  return { number: due + 1, problem: lost === -1 ? null : `call ${lost + 1} of ${parts.length} gives no answer to use: ${failures[lost].detail}` };
 }
 // The only way to the one first answer of a split review, right after its calls and at any later time: `parts` and `calls` are
 // splitIn's, `brief` the sealed brief record. Every call answered and its saved report passes for its own tickets, or the

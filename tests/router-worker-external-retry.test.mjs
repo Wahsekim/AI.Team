@@ -8,6 +8,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { routeBrief } from '../src/router-worker/review-route.mjs';
 import { EXTERNAL_FILE, claimsOf, reviewPaths } from '../src/router-worker/external-call-state.mjs';
+import { bytesDigest } from '../src/loop/contracts.mjs';
 import { removeSnapshot } from '../src/router-worker/external-snapshot.mjs';
 import { DEFAULT_SETTING } from '../src/router-worker/external-setting.mjs';
 import { setupPaths, recordExecutable } from '../src/router-worker/external-setup.mjs';
@@ -42,7 +43,7 @@ async function routed(t, { calls, batch = small, reviewer = 'security', timeoutS
   const setting = { ...DEFAULT_SETTING, roles: ['security', 'architect', 'code'], timeoutSeconds, maxPromptBytes, released: true, profiled: true };
   const testOnly = { setting, base, platform: 'darwin', identify, process: seam }, ids = { instance: f.root, runId: open.runId, reviewer, attempt: 1 };
   const state = () => JSON.parse(f.read(EXTERNAL_FILE));
-  return { f, s, base, setting, ids, state, open, route: (who = reviewer, over = {}) => routeBrief({ ...f.common, reviewer: who, ...over, testOnly }),
+  return { f, s, base, setting, ids, state, open, route: (who = reviewer, over = {}, seams = {}) => routeBrief({ ...f.common, reviewer: who, ...over, testOnly: { ...testOnly, ...seams } }),
     launched: () => s.callsOf().length, paths: part => reviewPaths({ ...ids, part, base }), claims: (who = reviewer) => claimsOf(f.root, { ...ids, reviewer: who }),
     rewrite: change => writeFileSync(join(f.root, EXTERNAL_FILE), JSON.stringify(change(state()), null, 2) + '\n'),
     listed: () => externalOf(join(f.root, EXTERNAL_FILE), open.runId, true, verdictsOf(f.root, open.runId)).external };
@@ -210,4 +211,92 @@ test('a first call an earlier kit settled as an unusable answer is not retried a
   assert.deepEqual(r.listed().calls.map(call => [call.call, call.outcome, call.usage.input]), [['first', 'internal', USAGE.input_tokens]]);
   assert.match((await r.route()).fallback, /not JSON/); await nextIsInternal(r);
   assert.equal(r.launched(), 1); assert.ok(!existsSync(r.paths().retry.stream));
+});
+
+// A review cut with the retry of its last call due: made in one call, and split in two with the first call answered.
+const DUE = {
+  'a whole review': { key: 'security-1-first', launches: 1, cut: t => routed(t, { calls: [NOT_JSON, answered(OTHER), answered(THIRD)] }), nth: FAILED },
+  'the last call of a split review': { key: 'code-1-first-p2', part: 2, launches: 2, cut: t => routed(t, { calls: [answered(THIRD), NOT_JSON, answered(OTHER), answered(OTHER)], batch: split, reviewer: 'code' }), nth: 6 },
+};
+const cutWithRetryDue = async (t, { key, launches, cut, nth }) => {
+  const r = await cut(t);
+  await killedAfter(t, r, nth);
+  assert.equal(r.state().calls[key].retryDue, true); assert.equal(r.launched(), launches);
+  return r;
+};
+const withCall = (key, change) => state => ({ ...state, calls: { ...state.calls, [key]: change(state.calls[key]) } });
+const payloadsLeft = r => readdirSync(r.paths().root).filter(name => /payload/.test(name));
+
+const NOT_SEALED = {
+  'changed with its record to match': (r, { key, part }) => {
+    const file = r.paths(part).retry.payload;
+    appendFileSync(file, 'one more line');
+    const bytes = readFileSync(file);
+    r.rewrite(withCall(key, call => ({ ...call, payload: { sha256: bytesDigest(bytes), bytes: bytes.length } })));
+  },
+  'without its digest on record': (r, { key }) => r.rewrite(withCall(key, ({ payload: _payload, ...call }) => call)),
+};
+for (const [review, due] of Object.entries(DUE)) for (const [name, change] of Object.entries(NOT_SEALED)) test(`after a cut in ${review}, a kept payload ${name} is not sent: the sealed manifest names the bytes`, async t => {
+  const r = await cutWithRetryDue(t, due);
+  change(r, due);
+  const done = await r.route();
+  assert.equal(r.launched(), due.launches);
+  assert.match(wentInternal(r, done, 'final-message'), /not JSON.*not retried: .*payload/);
+  await nextIsInternal(r);
+});
+
+for (const [review, due] of Object.entries(DUE)) test(`the retry due in ${review} is not made on a platform with no reviewer profile`, async t => {
+  const r = await cutWithRetryDue(t, due), done = await r.route(undefined, {}, { platform: 'linux' });
+  assert.equal(r.launched(), due.launches);
+  assert.match(wentInternal(r, done, 'final-message'), /not JSON.*not retried: linux has no reviewer permission profile/);
+  assert.equal(r.state().failure.failure, 'final-message');
+});
+
+const inMessage = change => call => ({ ...call, result: { ...call.result, message: change(call.result.message) } });
+const DAMAGED = {
+  'names another brief digest': [call => ({ ...call, briefDigest: `sha256:${'0'.repeat(64)}` }), 'final-message'],
+  'no longer lists a required read': [inMessage(message => ({ ...message, filesRead: message.filesRead.slice(1) })), 'final-message'],
+  'no longer checks every rule': [inMessage(message => ({ ...message, rules: message.rules.map(row => ({ ...row, result: 'not-checked' })) })), 'not-checked'],
+};
+for (const [name, [damage, code]] of Object.entries(DAMAGED)) for (const first of ['the split review', 'another reviewer'])
+  test(`the saved answer of call 1 ${name} while the retry of call 2 is due, ${first} routed first: nothing more is sent in the batch`, async t => {
+    const due = DUE['the last call of a split review'], r = await cutWithRetryDue(t, due);
+    r.rewrite(withCall('code-1-first-p1', damage));
+    if (first === 'another reviewer') await nextIsInternal(r);
+    const done = await r.route();
+    assert.equal(r.launched(), due.launches);
+    assert.match(wentInternal(r, done, code), /^call 1 of 2: /);
+    assert.equal(r.state().failure.failure, 'final-message');
+    assert.match(r.state().calls[due.key].result.detail, /not JSON.*not retried: call 1 of 2 /);
+    assert.deepEqual(payloadsLeft(r), []);
+    await nextIsInternal(r);
+  });
+
+const LEFT = {
+  'before the retry was on record as due': [RETRY_LAUNCHED - 3, r => { mkdirSync(r.paths().root, { recursive: true }); writeFileSync(r.paths().retry.payload, 'left by a kill'); }, r => r.route()],
+  'after the retry was settled': [RETRY_SETTLED, () => {}, r => r.route('architect', { tickets: ['T-01'] })],
+};
+for (const [name, [nth, leave, next]] of Object.entries(LEFT)) test(`a payload left by a cut ${name} is removed by the next review-brief of the batch`, async t => {
+  const r = await routed(t, { calls: [NOT_JSON, answered(OTHER), answered(THIRD)] });
+  await killedAfter(t, r, nth); leave(r);
+  assert.equal(payloadsLeft(r).length, 1);
+  assert.equal((await next(r)).errors, undefined);
+  assert.deepEqual(payloadsLeft(r), []);
+});
+
+test('the payload of a retry given up in a split review is removed with it', async t => {
+  const r = await routed(t, { calls: [NOT_JSON, answered(OTHER)], batch: split, reviewer: 'code' });
+  await killedAfter(t, r, FAILED);
+  assert.equal(payloadsLeft(r).length, 1);
+  wentInternal(r, await r.route(), 'final-message');
+  assert.deepEqual(payloadsLeft(r), []);
+});
+
+const NO_ROOM = { session: true, events: [], stderr: 'context_length_exceeded', exit: 1 };
+for (const [code, call] of [['not-checked', answered(OTHER, 'unchecked')], ['context', NO_ROOM]]) test(`after a cut, another reviewer's call that fails as ${code} leaves the waiting retry due`, async t => {
+  const r = await routed(t, { calls: [NOT_JSON, call, answered(THIRD)] });
+  await killedAfter(t, r, FAILED);
+  await r.route('architect', { tickets: ['T-01'] });
+  assert.equal(r.claims('architect').at(-1).reason?.code, code); assert.equal(r.state().failure, null);
+  accepted(await r.route()); assert.equal(r.launched(), 3);
 });
