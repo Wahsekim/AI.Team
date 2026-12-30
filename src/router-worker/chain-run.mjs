@@ -12,6 +12,7 @@ import { COMMAND, clip, reasons, shown, typed } from './chain-summary.mjs';
 import { fits, needed, withoutPassed, withPast } from './chain-past.mjs';
 import { over, reviewStop, walk } from './chain-walk.mjs';
 import { passable } from './chain-ways.mjs';
+import { gateEvidence, gateUnverified } from './gate-evidence.mjs';
 import { KitError } from './kit-error.mjs';
 import { passedIn, recordPast } from './passed-stops.mjs';
 import { briefPrompt } from './review-brief.mjs';
@@ -20,7 +21,7 @@ import { briefFileOf, isSealedBrief } from './review-judge.mjs';
 
 // `close`: the steps from the engine's return to the prompts of the reviewers, each run as the command a PM types.
 function parse(argv) {
-  const single = { '--instance': 'root', '--observer': 'observer', '--coverage': 'coverage', '--notes': 'notes' }, repeated = { '--q3': 'q3', '--q4': 'q4' };
+  const single = { '--instance': 'root', '--observer': 'observer', '--coverage': 'coverage', '--notes': 'notes', '--session': 'session' }, repeated = { '--q3': 'q3', '--q4': 'q4' };
   const o = { q3: [], q4: [], past: [], again: [], agents: {} }, files = [];
   for (let i = 0; i < argv.length; i++) {
     const flag = argv[i], value = argv[i + 1];
@@ -40,7 +41,7 @@ function parse(argv) {
     i++;
   }
   if (files.length !== 1 || !o.root || !o.observer || !['attended', 'partial', 'unknown'].includes(o.coverage)) return null;
-  return { ...o, root: resolve(o.root), result: resolve(files[0]) };
+  return { ...o, root: resolve(o.root), result: resolve(files[0]), ...(o.session === undefined ? {} : { session: resolve(o.session) }) };
 }
 
 const closing = s => stepsOf(s).filter(step => step.command === 'close');
@@ -49,11 +50,11 @@ const waits = review => review.brief && review.verdict?.briefAttempt !== review.
 const nextOf = s => s.after.record.next.filter(line => !line.startsWith('The batch is in review: brief each reviewer'));
 
 // What the line of a step leaves out: a stop the chain went past, and the next lines of an `after` an earlier command ran.
-const detailOf = recordOf => (step, s, { ran, stop }) => {
+const detailOf = (recordOf, gate) => (step, s, { ran, stop }) => {
   if (step.name === 'reconcile') return { notes: ran ? readFileSync(ran.out, 'utf8').split('\n').filter(line => /^(WARN|REMINDER)/.test(line)) : [] };
   if (step.name !== 'after') return {};
   const whole = ran || stop, ended = stop ? null : step.stop(s), left = whole ? 0 : nextOf(s).length;
-  return { notes: whole ? nextOf(s) : [], marks: [...(ended ? [`   its stop (${ended.why}) was passed, or ended by a later step: read ${recordOf('after', s)}`] : []),
+  return { notes: whole ? nextOf(s) : [], marks: [...(ended ? [`   its stop (${ended.why}) was passed, or ended by a later step: read ${recordOf('after', s)}`, ...(gate ? [`   ${gate}`] : [])] : []),
     ...(left ? [`   ${left} line(s) of its \`next\` are not shown here: read them in ${recordOf('after', s)}`] : [])] };
 };
 const onFailure = o => ({ step, conflict, ran, s }) => {
@@ -122,20 +123,25 @@ export async function runClose(argv, usage) {
   if (!o) { console.error(usage()); return 1; }
   const kept = engineReturn(readJSON(o.result), o.result), runId = kept.result?.runId;
   if (kept.refused || typeof runId !== 'string') return refuse(kept.refused ?? `${o.result} is not readable JSON that names a run: pass the engine's return or its task output file`);
-  let s;
+  let s, gate = null;
   const read = () => { s = chainState(o.root, runId); if (s.problem) throw new KitError(s.problem); return s; }, at = () => ({ chain: 'close', steps: closing(s), o });
   // The line keeps each --past that its next run takes; of those that stopped nothing here, the ones still needed.
   const next = (pasts = [], earlier = []) => {
     const kept = s ? [...earlier.filter(past => needed(past, s, at())), ...pasts.filter(past => fits(past, s, at()))] : pasts;
     return orNamed(typed(['rw-batch.mjs', 'close', ...o.again, ...kept.flatMap(past => ['--past', past])]), `the same close command${kept.length ? `, with ${kept.map(past => `--past ${past}`).join(' ')}` : ''}`);
   };
-  const commands = commandsOf(o.root, runId), reporter = reporterOf({ name: 'close', runId, o, commands, next, onFailure: onFailure(o), detail: (...args) => detailOf(reporter.recordOf)(...args) });
+  const commands = commandsOf(o.root, runId), reporter = reporterOf({ name: 'close', runId, o, commands, next, onFailure: onFailure(o), detail: (...args) => detailOf(reporter.recordOf, gate)(...args) });
+  const enter = async (step, now, at) => {
+    if (step.name === 'after' && o.session && !over(step, now, o) && gateUnverified(now)) gate = clip(await gateEvidence({ s: now, o, commands }), 270);
+    reporter.enter(step, now, at);
+  };
+  const withGate = result => gate && result.stops ? { ...result, stops: result.stops.map(entry => entry.step.name === 'after' ? { ...entry, stop: { ...entry.stop, show: { gate: [gate], ...entry.stop.show } } } : entry) } : result;
   try {
     if (o.past.length) Object.assign(o, withoutPassed(o.past, read(), at(), passedIn(o.root, runId, 'close')));
     const past = o.past.find(entry => !fits(entry, s, at()));
     if (past) return refuse(`--past ${past} names no stop of ${runId} as its records are now. Run close without it and read where it stops`);
-    const result = await walk({ o, read, steps: closing, commands, enter: reporter.enter, passes: why => passable('close', why),
+    const result = await walk({ o, read, steps: closing, commands, enter, passes: why => passable('close', why),
       passed: (past, step, stop) => recordPast(o.root, { runId, chain: 'close', past, why: `${step.name} (${stop.why})` }) });
-    return result.end === 'ended' ? ended(result, { o, runId, next, reporter }) : reporter.concluded(result);
+    return result.end === 'ended' ? ended(result, { o, runId, next, reporter }) : reporter.concluded(withGate(result));
   } catch (error) { return reporter.faulted(error); }
 }

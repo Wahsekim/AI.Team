@@ -37,7 +37,7 @@ async function runStep(step, s, { o, commands }) {
   return { ...ran, words: wordsOf(ran.stderr), command: `command: ${flat(typed(line, o.as))}` };
 }
 
-// `steps(s)`: the chain's own steps; `passes(why)`: whether --past may pass that stop; `enter(step, s, { ran, stop, skipped })`: told of each step, again when its stop changed;
+// `steps(s)`: the chain's own steps; `passes(why)`: whether --past may pass that stop; `enter(step, s, { ran, stop, skipped })`: told of each step, and waited for, again when its stop changed;
 // `gathers(step)`: its stop waits until the steps like it are through; `leaving(s)`: told of the state each other step starts from, once no gathered stop is left; `wants(step, s)`: the stop of a step the PM gave nothing to run with;
 // `passed(past, step, stop)`: told of each stop --past lets pass, again when it is met again.
 // `ran` of the meter holds `meter`, what it printed, `found`, its stop or null, passed or not, and `others`, the unfinished agents left out of it.
@@ -83,7 +83,7 @@ export async function walk({ o, read, steps, commands, passes, enter, gathers = 
         if (step.reviewer) made.add(step.reviewer);
       }
     }
-    enter(step, s, { ran, stop });
+    await enter(step, s, { ran, stop });
     if (stop) stops.set(step.name, { step, stop, ran });
     if (stop && !gathers(step)) return stopped(s);
     if (commands.stopped()) return { end: 'signal', s, step, signal: commands.stopped() };

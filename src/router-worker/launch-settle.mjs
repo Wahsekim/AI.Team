@@ -192,7 +192,7 @@ function settleDispatched({ launch, close, meter, rules, events }) {
 // An engine run, settled: the metered agents are matched to the calls of the run in order, each call's
 // transcript is checked for its frozen brief, and the tickets and the run are settled. `launch` carries
 // {digest, productHead, args, runRecord}; `close` carries {digest, account, productHead, changedPaths, candidate?}.
-// Throws a Refusal when the return or the meter is not this run's.
+// Throws a Refusal when the return or the meter is not this run's. `order`: every metered agent of the run, cut ones too, as they were started.
 export function settleEngineRun({ launch, close, result, meter, rules }) {
   const account = accountRun({ args: launch.args, record: launch.runRecord, result });
   need(account.status === 'accounted' && digest(account) === digest(close.account), 'The engine return is not the return this run was closed with');
@@ -228,7 +228,7 @@ export function settleEngineRun({ launch, close, result, meter, rules }) {
   }
   return { status: run.runGate === 'clear' && !findings.length ? 'clear' : 'review',
     calls: expected.map((call, i) => ({ ticket: call.index === null ? null : plan[call.index].ticket, duty: call.duty, attempt: call.attempt, agentId: rows[i].agentId, tokens: rows[i].harnessEq, finished: rows[i].finished, ...meterRead(rows[i]) })),
-    findings, run, ticketRecords };
+    findings, run, ticketRecords, order: metered };
 }
 
 export function settleLaunch({ teamRoot, result, meter, rules }) {
