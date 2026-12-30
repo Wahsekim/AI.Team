@@ -16,6 +16,11 @@ export function fits(past, s, { chain, steps, o }) {
   // The line printed at a stop still runs once the owner declined what it stopped for, and stops at what else the record holds.
   return Boolean(step) && [step.stop(s, o), step.answered(s)].some(stop => stop && pastOf(step, stop) === past && passable(chain, stop.why));
 }
+// `pasts` without those that name no stop now and are in `passed`, the values this chain passed before. What is left is judged as ever.
+export function withoutPassed(pasts, s, at, passed) {
+  const ignored = pasts.filter(past => !fits(past, s, at) && passed.has(past));
+  return { past: pasts.filter(past => !ignored.includes(past)), ignored };
+}
 // Whether the next command line still needs it: a stop a record ended does not, nor one of a step that does not apply now, as `resolve` after an abort.
 export function needed(past, s, at) {
   const step = at.steps.find(entry => entry.name === stepIn(past)), stands = stop => stop !== null && pastOf(step, stop) === past;

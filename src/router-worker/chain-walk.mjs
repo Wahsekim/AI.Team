@@ -38,12 +38,17 @@ async function runStep(step, s, { o, commands }) {
 }
 
 // `steps(s)`: the chain's own steps; `passes(why)`: whether --past may pass that stop; `enter(step, s, { ran, stop, skipped })`: told of each step, again when its stop changed;
-// `gathers(step)`: its stop waits until the steps like it are through; `leaving(s)`: told of the state each other step starts from, once no gathered stop is left; `wants(step, s)`: the stop of a step the PM gave nothing to run with.
+// `gathers(step)`: its stop waits until the steps like it are through; `leaving(s)`: told of the state each other step starts from, once no gathered stop is left; `wants(step, s)`: the stop of a step the PM gave nothing to run with;
+// `passed(past, step, stop)`: told of each stop --past lets pass, again when it is met again.
 // `ran` of the meter holds `meter`, what it printed, `found`, its stop or null, passed or not, and `others`, the unfinished agents left out of it.
 // Resolves to { end, s, step, ... }: 'ended'; 'stopped' with stops: [{ step, stop, ran }]; 'failed' with reason, code, ran and conflict; 'signal'.
-export async function walk({ o, read, steps, commands, passes, enter, gathers = () => false, leaving = () => {}, wants = () => null }) {
+export async function walk({ o, read, steps, commands, passes, enter, gathers = () => false, leaving = () => {}, wants = () => null, passed = () => {} }) {
   const stops = new Map(), entered = new Set(), made = new Set(), stopped = s => ({ end: 'stopped', s, stops: [...stops.values()] });
-  const pending = (step, s, ran) => { const stop = stopOf(step, s, o, ran); return stop && !(passes(stop.why) && o.past.includes(pastOf(step, stop))) ? stop : null; };
+  const pending = (step, s, ran) => {
+    const stop = stopOf(step, s, o, ran), past = stop && pastOf(step, stop);
+    if (!stop || !(passes(stop.why) && o.past.includes(past))) return stop;
+    passed(past, step, stop); return null;
+  };
   // A verdict can come or change while the walk is elsewhere: every gathered stop is decided again on the state the next command starts from.
   const recheck = s => { for (const step of steps(s).filter(gathers)) {
     const before = stops.get(step.name), stop = !step.applies(s) || over(step, s, o) ? null : pending(step, s) ?? (step.done(s, o) ? null : wants(step, s));

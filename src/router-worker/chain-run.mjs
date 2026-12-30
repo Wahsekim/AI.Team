@@ -9,10 +9,11 @@ import { concernsLeft, orNamed, refusalOf, reporterOf } from './chain-report.mjs
 import { chainState, reviewCallsOf, unwrittenLines } from './chain-state.mjs';
 import { passedAmbers, stepsOf } from './chain-steps.mjs';
 import { COMMAND, clip, reasons, shown, typed } from './chain-summary.mjs';
-import { fits, needed, withPast } from './chain-past.mjs';
+import { fits, needed, withoutPassed, withPast } from './chain-past.mjs';
 import { over, reviewStop, walk } from './chain-walk.mjs';
 import { passable } from './chain-ways.mjs';
 import { KitError } from './kit-error.mjs';
+import { passedIn, recordPast } from './passed-stops.mjs';
 import { briefPrompt } from './review-brief.mjs';
 import { recordedEstimate } from './review-estimate.mjs';
 import { briefFileOf, isSealedBrief } from './review-judge.mjs';
@@ -130,9 +131,11 @@ export async function runClose(argv, usage) {
   };
   const commands = commandsOf(o.root, runId), reporter = reporterOf({ name: 'close', runId, o, commands, next, onFailure: onFailure(o), detail: (...args) => detailOf(reporter.recordOf)(...args) });
   try {
-    const past = o.past.length ? (read(), o.past.find(entry => !fits(entry, s, at()))) : undefined;
+    if (o.past.length) Object.assign(o, withoutPassed(o.past, read(), at(), passedIn(o.root, runId, 'close')));
+    const past = o.past.find(entry => !fits(entry, s, at()));
     if (past) return refuse(`--past ${past} names no stop of ${runId} as its records are now. Run close without it and read where it stops`);
-    const result = await walk({ o, read, steps: closing, commands, enter: reporter.enter, passes: why => passable('close', why) });
+    const result = await walk({ o, read, steps: closing, commands, enter: reporter.enter, passes: why => passable('close', why),
+      passed: (past, step, stop) => recordPast(o.root, { runId, chain: 'close', past, why: `${step.name} (${stop.why})` }) });
     return result.end === 'ended' ? ended(result, { o, runId, next, reporter }) : reporter.concluded(result);
   } catch (error) { return reporter.faulted(error); }
 }

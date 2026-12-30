@@ -35,7 +35,7 @@ export function reporterOf({ name, runId, o, commands, next, detail = () => ({})
   // `needs`: what the PM must read; `yours`: what it may do next. The rest fills the room left.
   function report({ head, needs = [], yours, code, said: refusal = [], together }) {
     const logs = commands.folder() ? `logs: ${shown(commands.folder())}/` : `logs: none, this ${name} started no command`;
-    console.log(summary({ head: `${name} ${runId}: ${head}`, entries, needs, tail: [logs, ...(o.moved ? [`run these lines in the instance: cd ${shellWord(o.root)}`] : []), ...yours, `exit ${code}`], said: refusal, together }, keep));
+    console.log(summary({ head: `${name} ${runId}: ${head}`, entries, needs, tail: [logs, ...(o.ignored?.length ? [`${o.ignored.join(', ')}, given to --past: passed earlier by ${name}, so ignored`] : []), ...(o.moved ? [`run these lines in the instance: cd ${shellWord(o.root)}`] : []), ...yours, `exit ${code}`], said: refusal, together }, keep));
     return code;
   }
   function failed(step, reason, code, { ran, on } = {}) {
