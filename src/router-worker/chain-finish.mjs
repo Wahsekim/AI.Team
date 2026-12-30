@@ -7,11 +7,12 @@ import { recordPassed, withConcernsNow } from './amber-concerns.mjs';
 import { concernsLeft, orNamed, refusalOf, reporterOf } from './chain-report.mjs';
 import { chainState, reviewCallsOf, tipOf, unwrittenLines } from './chain-state.mjs';
 import { awaitsPush, deliveryIn, misnamed, moreOf, waitsFor, yoursNext } from './chain-delivery.mjs';
-import { fits, needed, undoneIn, withPast } from './chain-past.mjs';
+import { fits, needed, undoneIn, withoutPassed, withPast } from './chain-past.mjs';
 import { passedAmbers, stepsOf, FROM_OUTPUT } from './chain-steps.mjs';
 import { clip, shown, typed, within } from './chain-summary.mjs';
 import { walk } from './chain-walk.mjs';
 import { passable } from './chain-ways.mjs';
+import { passedIn, recordPast } from './passed-stops.mjs';
 import { stepsStanding } from './upkeep.mjs';
 import { KitError } from './kit-error.mjs';
 import { closeReviewerEntry } from './reviewer-close.mjs';
@@ -147,10 +148,12 @@ export async function runFinish(argv, usage) {
   const { enter, missing, concluded, faulted, report } = reporterOf({ name: 'finish', runId: o.run, o, commands, next, detail: detailOf(o, warned, closing.said), onFailure: onFailure(o, next) });
   try {
     if (![o.session, `${o.session}.jsonl`].some(existsSync)) return refuse(`--session ${given.as[given.session]} does not exist: name the folder of the session that ran the engine and the reviewers`);
-    const refused = refusedAtStart(read(), o);
+    Object.assign(o, withoutPassed(o.past, read(), pastsAt(s, o), passedIn(o.root, o.run, 'finish')));
+    const refused = refusedAtStart(s, o);
     if (refused) return refuse(refused);
     const wants = step => step.reviewer && !o.agents[step.reviewer] ? { why: 'no-verdict', digest: '', show: {} } : null;
-    const result = await walk({ o, read, steps: now => finishing(now, o), commands, enter: (step, s, at) => { closing.close(step, s); enter(step, s, at); }, wants, passes: why => passable('finish', why), gathers: step => Boolean(step.reviewer), leaving: now => recordPassed(o.root, o.run, passedAmbers(now, o)) });
+    const result = await walk({ o, read, steps: now => finishing(now, o), commands, enter: (step, s, at) => { closing.close(step, s); enter(step, s, at); }, wants, passes: why => passable('finish', why), gathers: step => Boolean(step.reviewer), leaving: now => recordPassed(o.root, o.run, passedAmbers(now, o)),
+      passed: (past, step, stop) => recordPast(o.root, { runId: o.run, chain: 'finish', past, why: `${step.name} (${stop.why})` }) });
     if (result.end !== 'ended') return concluded(result);
     return missing(s, finishing(s, o)) ?? report({ head: `DONE${warned.length ? ' with a warning of commit' : ''}${waitsFor(s)}`, code: 0, yours: ['yours now:', ...yoursOf(s, o, warned)] });
   } catch (error) { return faulted(error); }

@@ -357,7 +357,12 @@ At the end it exits 2 for each verdict that needs you, with
 that holds the stop. A `stuck` stop of a record that also proposes a limit has a
 value of its own: once the owner declined the limit, the line printed for `limit`
 stops at `stuck`, and the summary prints the line for that stop. Another digest
-is refused, and `--past` never passes a refusal. Give it once per stop: the line the summary prints keeps those you gave
+is refused, and `--past` never passes a refusal. A value that `close` or `finish`
+passed earlier in the same run and that names no stop now is ignored by that
+command, and the summary says so. It passes no other stop. Each stop passed is one
+line (`runId`, `chain`, `past`, `why`, `at`) in `reviews/passed-stops.jsonl`. A
+stop passed with an earlier kit has no line there, so its old value is still
+refused. Give it once per stop: the line the summary prints keeps those you gave
 before while they are needed. A ticket that did not pass is no stop when its work was set aside.
 The summary prints the run's blockers: act on the cause of a halt. When
 `after` was done earlier, its line says that a stop was passed, counts the
@@ -476,7 +481,7 @@ printed line, which reads it.
 `--past` is given once per stop, and the summary prints the line that holds
 them all, those you gave before included while they are needed. Each is
 compared with its record before anything runs, and nothing runs when one names
-another stop. The line given at `none-left` can be run again after a failure or a
+another stop, unless `finish` passed it earlier in the run, as said above. The line given at `none-left` can be run again after a failure or a
 kill. `finish` then ends the `abort` that did not finish, makes no second
 archive, and runs `left` when an `abort` ended before it had saved the work. It
 settles only once that work is out of the product work tree. The meter leaves no record: its stop is compared by the ids of
