@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { digest } from '../src/loop/contracts.mjs';
 import { BATCH_FILE } from '../src/router-worker/batch-files.mjs';
 import { measuresOf } from '../src/router-worker/measures.mjs';
-import { loadPlanChecks, runPlanChecks } from '../src/router-worker/plan-checks.mjs';
+import { loadPlanChecks, runPlanChecks, hintLines, refusedLines } from '../src/router-worker/plan-checks.mjs';
 import { live, ticket, batchOf, refusal } from './fixtures/router-worker/review.mjs';
 import { archived, instanceWith } from './fixtures/router-worker/archive.mjs';
 import { git } from './fixtures/router-worker/standing-team.mjs';
@@ -243,6 +243,7 @@ test('the measure counts, per rule, over the batches whose record holds it, the 
       'worker-report': { applied: 0, withFindings: 0, findings: 0, unit: 'batches where the rule applied, batches with a finding, findings' },
       'undeclared-delete': { applied: 0, withFindings: 0, findings: 0, unit: 'batches where the rule applied, batches with a finding, findings' },
       'resumed-red': { applied: 0, withFindings: 0, findings: 0, unit: 'batches where the rule applied, batches with a finding, findings' },
+      'resumed-together': { applied: 0, withFindings: 0, findings: 0, unit: 'batches where the rule applied, batches with a finding, findings' },
       'slow-command': { applied: 0, withFindings: 0, findings: 0, unit: 'batches where the rule applied, batches with a finding, findings' },
     },
   });
@@ -250,7 +251,7 @@ test('the measure counts, per rule, over the batches whose record holds it, the 
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const table = spawnSync(process.execPath, [fileURLToPath(new URL('../scripts/kit-measures.mjs', import.meta.url)), '--instance', root], { encoding: 'utf8' });
   assert.equal(table.status, 0, table.stderr);
-  assert.match(table.stdout, /Plan checks recorded: 3 of 4 business batches\n  suite-order: applied in 2, a finding in 1, 1 findings\n  unnamed-reference: applied in 2, a finding in 1, 2 findings\n  read-first-missing: applied in 1, a finding in 1, 1 findings\n  read-first-large: applied in 0, a finding in 0, 0 findings\n  no-other-file: applied in 0, a finding in 0, 0 findings\n  worker-report: applied in 0, a finding in 0, 0 findings\n  undeclared-delete: applied in 0, a finding in 0, 0 findings\n  resumed-red: applied in 0, a finding in 0, 0 findings\n  slow-command: applied in 0, a finding in 0, 0 findings\n$/);
+  assert.match(table.stdout, /Plan checks recorded: 3 of 4 business batches\n  suite-order: applied in 2, a finding in 1, 1 findings\n  unnamed-reference: applied in 2, a finding in 1, 2 findings\n  read-first-missing: applied in 1, a finding in 1, 1 findings\n  read-first-large: applied in 0, a finding in 0, 0 findings\n  no-other-file: applied in 0, a finding in 0, 0 findings\n  worker-report: applied in 0, a finding in 0, 0 findings\n  undeclared-delete: applied in 0, a finding in 0, 0 findings\n  resumed-red: applied in 0, a finding in 0, 0 findings\n  resumed-together: applied in 0, a finding in 0, 0 findings\n  slow-command: applied in 0, a finding in 0, 0 findings\n$/);
 });
 
 // A product work tree with src/old.js, and tickets that read first a file there, one an earlier ticket writes and one neither.
@@ -391,8 +392,10 @@ test('worker-report hints at an acceptance item only the worker could show, by t
     { id: 'T-01', goal: 'g', acceptance: ['src/a.js sorts.', CONTROL], paths: ['src/a.js'] },
     { id: 'T-02', goal: 'g', acceptance: [REPEATED, 'src/b.js sorts.'], paths: ['src/b.js'] },
     { id: 'T-03', goal: 'src/c.js holds the sorter.', acceptance: ['src/c.js exists.'], paths: ['src/c.js'] }];
-  assert.deepEqual(runPlanChecks(tickets, { schemaVersion: 1 })['worker-report'], { mode: 'hint', applied: true, findings: [
-    { ticket: 'T-01', text: WORKER_SHOWS(2, `${CONTROL.slice(0, 120)}...`) }, { ticket: 'T-02', text: WORKER_SHOWS(1, REPEATED) }] });
+  const checks = runPlanChecks(tickets, { schemaVersion: 1 });
+  assert.deepEqual(checks['worker-report'], { mode: 'hint', applied: true, findings: [
+    { ticket: 'T-01', text: WORKER_SHOWS(2, `${CONTROL.slice(0, 120)}...`), hint: true }, { ticket: 'T-02', text: WORKER_SHOWS(1, REPEATED), hint: true }] });
+  assert.deepEqual([refusedLines(checks), hintLines(checks).length], [[], 2]);
   assert.equal(Object.hasOwn(runPlanChecks(tickets.slice(2), { schemaVersion: 1 }), 'worker-report'), false, 'a batch without such an item seals the record it sealed before the rule existed');
   assert.deepEqual(runPlanChecks(tickets, { schemaVersion: 1, rules: { 'worker-report': 'off' } })['worker-report'], { mode: 'off', applied: false, findings: [] });
 });
@@ -418,7 +421,7 @@ for (const item of [
   "The worker's summary lists the files it changed.",
   "The worker's final summary must name the rule it applied.",
   'The worker\u2019s hand-back names the files left out.',
-  "The reason is stated in the worker's hand-back.",
+  "The reason is given in the worker's hand-back.",
   'The report of the worker lists the changed files.',
   'The summary by the worker states why the order changed.',
   'The worker lists the changed files in its report.',
@@ -428,12 +431,42 @@ for (const item of [
   'The hand-back contains the list of changed files.',
   "The worker's summary includes the reason for each skipped file.",
   "The worker's hand-back must also list the commands it ran.",
-]) test(`worker-report matches: ${item}`, () => assert.deepEqual(workerReport([item])?.findings, [{ ticket: 'T-01', text: WORKER_SHOWS(1, item) }]));
+  "The worker's notes list the files it skipped.",
+  'The worker states the cause in its notes.',
+]) test(`worker-report matches: ${item}`, () => assert.deepEqual(workerReport([item])?.findings, [{ ticket: 'T-01', text: WORKER_SHOWS(1, item), hint: true }]));
+
+const NEVER_RECEIVED = (item, name = 'notes') => `acceptance item 1 ("${item}") asks for something in the worker's ${name}: the checker and the reviewers never receive what the worker writes there, so the item ends unproven and the ticket is not committed: ask for it in a file of the ticket's paths, or as a verification command of the ticket, or drop it`;
+for (const [item, name] of [
+  ["The cause of the failure is recorded in the worker's notes."],
+  ['Each skipped file is noted in the worker\u2019s notes, with the reason.'],
+  ["The order chosen is briefly explained in the worker's notes and kept short."],
+  ["The cause must be recorded in the worker's notes."],
+  ["The pass/fail result is recorded in the worker's notes."],
+  ["The app lists the orders and the cause is recorded in the worker's notes."],
+  ["The list of failures is recorded in the worker's report", 'report'],
+  ["The reason is stated in the worker's hand-back.", 'hand-back'],
+  ["The skipped files are listed in the worker's final report.", 'final report'],
+  ["The choice is explained in the worker's summary", 'summary'],
+]) test(`worker-report hints by default, and refuses when the team set it: ${item}`, () => {
+  const checksOf = rules => runPlanChecks([{ id: 'T-01', goal: 'g', acceptance: [item], paths: ['src/a.js'] }], { schemaVersion: 1, rules }), hinted = checksOf({}), refused = checksOf({ 'worker-report': 'refuse' });
+  assert.deepEqual(hinted['worker-report'], { mode: 'hint', applied: true, findings: [{ ticket: 'T-01', text: NEVER_RECEIVED(item, name) }] });
+  assert.deepEqual([hintLines(hinted).length, refusedLines(hinted).length, hintLines(refused).length, refusedLines(refused).length], [1, 0, 0, 1]);
+});
+
+test('worker-report never refuses the goal, and is silent when the item names a path of the ticket', () => {
+  const asked = "The cause is recorded in the worker's notes.";
+  assert.deepEqual(goalReport(asked, { rules: { 'worker-report': 'refuse' } }), { mode: 'refuse', applied: true, findings: [{ ticket: 'T-01', text: GOAL_SHOWS(asked), hint: true }] });
+  const at = (item, paths) => runPlanChecks([{ id: 'T-01', goal: 'g', acceptance: [item], paths }], { schemaVersion: 1 })['worker-report'];
+  assert.equal(at("The cause is recorded in the worker's notes in docs/causes.md.", ['docs/**']), undefined);
+  assert.equal(at("The cause is recorded in the worker's notes, CAUSES.md.", ['CAUSES.md']), undefined, 'a file at the root of the product');
+  assert.equal(at("The cause is recorded in the worker's summary and in docs/causes.", ['docs/**']), undefined, 'a path under a folder of the ticket');
+  assert.equal(at("The cause is recorded in the worker's summary and in the folder notes/.", ['src/a.js']), undefined, 'a folder');
+});
 const GOAL_SHOWS = sentence => `the goal ("${sentence}") rests on the worker's own runs or report: neither the checker nor a reviewer receives the worker's report, so nothing downstream can show it: write it as a verification command of the ticket whose exit shows it, or drop it`;
 const goalReport = (goal, config = {}) => runPlanChecks([{ id: 'T-01', goal, acceptance: ['src/a.js sorts.'], paths: ['src/a.js'] }], { schemaVersion: 1, ...config })['worker-report'];
 test('worker-report hints at a sentence of the goal that rests on the runs or the report of the worker, and quotes that sentence', () => {
   for (const sentence of ['The worker runs the test five times and each run passes.', 'The worker reports the result.', "The worker's summary lists the files it read."])
-    assert.deepEqual(goalReport(`Sort the list in src/a.js. ${sentence} Keep the order stable.`), { mode: 'hint', applied: true, findings: [{ ticket: 'T-01', text: GOAL_SHOWS(sentence) }] });
+    assert.deepEqual(goalReport(`Sort the list in src/a.js. ${sentence} Keep the order stable.`), { mode: 'hint', applied: true, findings: [{ ticket: 'T-01', text: GOAL_SHOWS(sentence), hint: true }] });
   assert.deepEqual(goalReport('The worker reports the result.', { rules: { 'worker-report': 'off' } }), { mode: 'off', applied: false, findings: [] });
 });
 for (const goal of [
@@ -493,7 +526,7 @@ test('CLI: plan-check prints the resumed-red hint', t => {
 });
 
 test('worker-report quotes a clause without the characters a terminal or a reader could be misled by', () => {
-  assert.deepEqual(workerReport(["The worker's report lists \u202e the files\u009b."]).findings, [{ ticket: 'T-01', text: WORKER_SHOWS(1, "The worker's report lists ? the files?.") }]);
+  assert.deepEqual(workerReport(["The worker's report lists \u202e the files\u009b."]).findings, [{ ticket: 'T-01', text: WORKER_SHOWS(1, "The worker's report lists ? the files?."), hint: true }]);
 });
 
 for (const item of [
@@ -517,26 +550,119 @@ for (const item of [
   'The report of the worker is stored in the queue.',
   'The worker writes the totals in the monthly report.',
   'The hand-back of a rented tool sets its state to free.',
+  "The app shows the worker's notes.",
+  "The page shows the hours recorded in the worker's notes.",
+  "The app lists the orders recorded in the worker's notes.",
+  "The total is recorded in the worker's notes column.",
+  "The cause is not recorded in the worker's notes.",
+  "The cause is not recorded in the worker's summary.",
+  "No passwords may be recorded in the worker's notes",
+  "Passwords aren't recorded in the worker's notes",
+  "Passwords must never be listed in the worker's report.",
+  "The import runs without a password being recorded in the worker's report.",
+  "The app filters shifts by hours recorded in the worker's notes",
+  "The app filters shifts by hours that are recorded in the worker's notes.",
+  "The page shows the hours recorded in the worker's report.",
 ]) test(`worker-report leaves alone: ${item}`, () => assert.equal(workerReport([item]), undefined));
+
+test('worker-report still hints at another sentence of an item whose first sentence it leaves alone', () => {
+  const item = "The cause is not recorded in the worker's summary. The worker reports the result.";
+  assert.deepEqual(workerReport([item]).findings, [{ ticket: 'T-01', text: WORKER_SHOWS(1, item), hint: true }]);
+});
 
 test('worker-report costs no more than the length of a long item', () => {
   const started = Date.now();
   assert.equal(workerReport(['the worker negative control pass '.repeat(6000)]), undefined);
+  assert.equal(workerReport([`${'the page shows that are clearly '.repeat(6000)}recorded in the worker's notes`]), undefined);
   assert.ok(Date.now() - started < 2000, `took ${Date.now() - started} ms`);
 });
 
-test('CLI: before --receipt and plan-check print the worker-report hint; the rule reads prose, so no team can set it to refuse', async t => {
+test('CLI: before --receipt and plan-check print the worker-report hint', async t => {
   const f = live(t), file = join(f.base, 'batch.json'), line = `worker-report T-01: ${WORKER_SHOWS(1, REPEATED)}`;
   const batch = () => batchOf(ticket('T-01', ['src/a.js'], { acceptance: [REPEATED] }));
   writeFileSync(file, JSON.stringify(batch()));
   const run = (...argv) => spawnSync(process.execPath, [join(f.kit, 'scripts/rw-batch.mjs'), ...argv, '--instance', f.root], { ...AS_SESSION, encoding: 'utf8' });
-  configure(f, { rules: { 'worker-report': 'refuse' } });
-  assert.match(loadPlanChecks(f.root).problem, /worker-report takes off or hint/);
-  configure(f, {});
   const hinted = run('plan-check', file);
   assert.equal(hinted.status, 0, hinted.stderr);
-  assert.deepEqual(JSON.parse(hinted.stdout).planChecks['worker-report'], { mode: 'hint', applied: true, findings: [{ ticket: 'T-01', text: WORKER_SHOWS(1, REPEATED) }] });
+  assert.deepEqual(JSON.parse(hinted.stdout).planChecks['worker-report'], { mode: 'hint', applied: true, findings: [{ ticket: 'T-01', text: WORKER_SHOWS(1, REPEATED), hint: true }] });
   const opening = run('before', file, '--receipt');
   assert.equal(opening.status, 0, opening.stdout + opening.stderr);
   assert.deepEqual(JSON.parse(opening.stdout).planHints, [line]);
+});
+
+test('CLI: before hints at an acceptance item kept in the notes of the worker, and refuses it with exit 2 when the team set refuse', async t => {
+  const f = live(t), item = "The cause is recorded in the worker's notes.", batch = batchOf(ticket('T-01', ['src/a.js'], { acceptance: [item] })), file = join(f.base, 'batch.json');
+  writeFileSync(file, JSON.stringify(batch)); configure(f, { rules: { 'worker-report': 'refuse' } });
+  const run = spawnSync(process.execPath, [join(f.kit, 'scripts/rw-batch.mjs'), 'before', file, '--instance', f.root], { ...AS_SESSION, encoding: 'utf8' });
+  assert.equal(run.status, 2, run.stdout + run.stderr);
+  const [refused] = JSON.parse(run.stderr).errors;
+  assert.equal(refused.code, 'PLAN_CHECK_REFUSED'); assert.ok(refused.reason.includes(`worker-report T-01: ${NEVER_RECEIVED(item)}`), refused.reason);
+  assert.equal(existsSync(join(f.root, BATCH_FILE)), false);
+  assert.deepEqual(runPlanChecks(batch.tickets, { schemaVersion: 1, rules: { 'worker-report': 'off' } })['worker-report'], { mode: 'off', applied: false, findings: [] });
+  rmSync(join(f.root, 'profiles/plan-checks.json'));
+  await opened(f, batch);
+  assert.deepEqual(sealed(f).planChecks['worker-report'], { mode: 'hint', applied: true, findings: [{ ticket: 'T-01', text: NEVER_RECEIVED(item) }] });
+});
+
+// Tickets of the archived run-1, one per entry, each resumed from its patch; `commands` is what the batch runs by default.
+function resumedTogether(t, entries, findings = []) {
+  const { root, item } = resumedAfter(t, {}, findings, { tickets: Object.entries(entries).map(([id, entry]) => ({ id, ...entry })) });
+  const resumed = (id, extra = {}) => item(id, { resume: `left/run-1/${id}.patch`, ...extra });
+  const find = (tickets, rules = {}) => { const checks = runPlanChecks(tickets, { schemaVersion: 1, rules }, undefined, root, ['npm test']); return { rule: checks['resumed-together'], red: checks['resumed-red'], refused: refusedLines(checks), hints: hintLines(checks) }; };
+  return { item, resumed, find };
+}
+const CUT = { status: 'not-passed', workerStatus: 'done', verificationStatus: 'missing' };
+const SHARED = "every patch is in the work tree from the start of the batch, so the unfinished work of one can fail the check of the other in any order: put them in separate batches, or give them verification commands that do not load each other's paths";
+
+test('resumed-together refuses two resumed tickets whose checks failed and that run the same command', t => {
+  const { resumed, find } = resumedTogether(t, { 'T-08': CHECK_FAILED, 'T-09': CHECK_FAILED });
+  const { rule, refused } = find([resumed('T-08'), resumed('T-09', { verificationCommands: ['npm run lint', 'npm test'] })]);
+  assert.deepEqual(rule, { mode: 'refuse', applied: true, findings: [{ ticket: 'T-08',
+    text: `resumes left/run-1/T-08.patch (its check failed in batch run-1), T-09 resumes left/run-1/T-09.patch (its check failed in batch run-1), and both run npm test: ${SHARED}` }] });
+  assert.equal(refused.length, 1);
+});
+
+test('resumed-together counts work that was cut, not run or left unproven, or whose batch failed its verification, as unfinished', t => {
+  for (const entry of [CUT, { status: 'not-run' }, { status: 'not-passed', verificationStatus: 'unproven' }]) {
+    const { resumed, find } = resumedTogether(t, { 'T-08': entry, 'T-09': CHECK_FAILED });
+    assert.match(find([resumed('T-08'), resumed('T-09')]).refused[0], /^resumed-together T-08: .*T-08\.patch \(it did not pass in batch run-1\)/, JSON.stringify(entry));
+  }
+  const { resumed, find } = resumedTogether(t, { 'T-08': { status: 'passed' }, 'T-09': { status: 'passed' } }, [{ code: 'VERIFICATION_FAILED' }]);
+  assert.equal(find([resumed('T-08'), resumed('T-09')]).refused.length, 1);
+});
+
+test('resumed-together only hints when the two run no command in common', t => {
+  const { resumed, find } = resumedTogether(t, { 'T-08': CUT, 'T-09': CHECK_FAILED });
+  const { rule, refused, hints } = find([resumed('T-08', { verificationCommands: ['npm run a'] }), resumed('T-09', { verificationCommands: ['npm run b'] })]);
+  assert.deepEqual([rule.mode, rule.findings.length, rule.findings[0].hint, refused], ['refuse', 1, true, []]);
+  assert.match(hints.find(line => line.startsWith('resumed-together')), /T-08.*T-09.*share no verification command/);
+});
+
+test('resumed-together leaves one unfinished resume, resumed work that passed and a patch that names no run alone', t => {
+  const { item, resumed, find } = resumedTogether(t, { 'T-07': { status: 'passed' }, 'T-08': CHECK_FAILED, 'T-09': CHECK_FAILED });
+  const alone = find([resumed('T-08'), item('T-01')]);
+  assert.deepEqual([alone.rule, alone.refused, alone.hints], [undefined, [], []]);
+  assert.match(find([item('T-01'), resumed('T-08')]).hints[0], /^resumed-red T-08: .*place it before T-01$/);
+  assert.deepEqual(find([resumed('T-08'), resumed('T-07')]).rule.findings, []);
+  for (const resume of ['handoff/T-09.patch', 'left/run-2/T-09.patch']) assert.deepEqual(find([resumed('T-08'), resumed('T-09', { resume })]).rule.findings, [], resume);
+});
+
+test('resumed-together hints or is silent as the team set it', t => {
+  const { resumed, find } = resumedTogether(t, { 'T-08': CHECK_FAILED, 'T-09': CHECK_FAILED }), pair = [resumed('T-08'), resumed('T-09')];
+  const hint = find(pair, { 'resumed-together': 'hint' });
+  assert.deepEqual([hint.refused, hint.hints.length], [[], 1]);
+  assert.deepEqual(find(pair, { 'resumed-together': 'off' }).rule, { mode: 'off', applied: false, findings: [] });
+});
+
+test('before refuses two unfinished resumes that share a command, and starts nothing', async t => {
+  const f = live(t), entry = id => ({ id, ...CHECK_FAILED });
+  mkdirSync(join(f.root, 'batches/run-1'), { recursive: true });
+  writeFileSync(join(f.root, 'batches/run-1/after.json'), JSON.stringify(closed({ tickets: [entry('T-08'), entry('T-09')], findings: [] })));
+  writeFileSync(join(f.root, 'batches/run-1/settlement.json'), JSON.stringify(closed({ stage: 'batch-not-metered' })));
+  const file = join(f.base, 'batch.json');
+  writeFileSync(file, JSON.stringify(batchOf(...['T-08', 'T-09'].map((id, i) => ticket(id, [`src/${i}.js`], { resume: `left/run-1/${id}.patch` })))));
+  const run = spawnSync(process.execPath, [join(f.kit, 'scripts/rw-batch.mjs'), 'before', file, '--instance', f.root], { ...AS_SESSION, encoding: 'utf8' });
+  assert.equal(run.status, 2, run.stdout + run.stderr);
+  assert.match(run.stdout + run.stderr, /PLAN_CHECK_REFUSED.*resumed-together T-08/s);
+  assert.equal(existsSync(join(f.root, BATCH_FILE)), false);
 });

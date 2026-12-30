@@ -399,3 +399,33 @@ for (const [file, recorded] of Object.entries(SITES)) test(`every refusal writte
   const found = readFileSync(new URL(`../${file}`, import.meta.url), 'utf8').match(/\b(?:need|needNone|refuse)\(|\bnew Refusals?\(/g).length;
   assert.equal(found, recorded, `${file} holds ${found} refusal call sites and ${recorded} were sorted. A refusal that the draft, the team's profiles and the kit alone show belongs in DRAFT_CHECKS of src/router-worker/batch-draft.mjs, where plan-check runs it too. For one that only before can know, set the number here to ${found}`);
 });
+
+// Two unfinished resumes of the archived run-1, each inside its own package; both packages' commands are in the batch's list.
+const packagedPair = (f, own = {}) => {
+  for (const dir of ['quarry', 'mill']) put(f.product, `${dir}/README.md`, `# ${dir}\n`);
+  git(f.product, 'add', '-A'); git(f.product, 'commit', '-qm', 'packages');
+  put(f.root, 'profiles/packages.json', JSON.stringify({ schemaVersion: 1, packages: [{ name: 'quarry', dir: 'quarry', verificationCommands: ['pwd'] }, { name: 'mill', dir: 'mill', verificationCommands: ['echo verified-by-kit'] }] }));
+  const sealed = record => { const body = { schemaVersion: 1, runId: 'run-1', ...record }; return JSON.stringify({ ...body, digest: digest(body) }); }, pair = [['T-08', 'quarry'], ['T-09', 'mill']];
+  put(f.root, 'batches/run-1/after.json', sealed({ stage: 'batch-closed', tickets: pair.map(([id]) => ({ id, status: 'not-passed', workerStatus: 'done', verificationStatus: 'failed' })), findings: [] }));
+  put(f.root, 'batches/run-1/settlement.json', sealed({ stage: 'batch-not-metered' }));
+  for (const [id, dir] of pair) put(f.root, `left/run-1/${id}.patch`, `diff --git a/${dir}/made.js b/${dir}/made.js\nnew file mode 100644\n--- /dev/null\n+++ b/${dir}/made.js\n@@ -0,0 +1 @@\n+// made\n`);
+  return { ...batchOf(...pair.map(([id, dir]) => ticket(id, [`${dir}/made.js`], { package: dir, resume: `left/run-1/${id}.patch`, ...own[id] }))), verificationCommands: ['pwd', 'echo verified-by-kit'] };
+};
+const together = checks => checks['resumed-together'].findings.map(({ ticket: id, text, hint }) => [id, /both run ([^:]+):/.exec(text)?.[1], hint]);
+
+test('two unfinished resumes in packages with commands of their own are only hinted at, by before and by plan-check', async t => {
+  const f = live(t), draft = packagedPair(f), checked = planCheck(f, draft);
+  assert.deepEqual([checked.status, checked.lines], [0, []]);
+  const open = await f.before(draft);
+  assert.deepEqual(refusals(open), []);
+  for (const checks of [JSON.parse(checked.stdout).planChecks, open.planChecks]) assert.deepEqual(together(checks), [['T-08', undefined, true]]);
+});
+
+test('a command of the ticket that is the command of the other package refuses two unfinished resumes, in before and in plan-check', async t => {
+  const f = live(t), draft = packagedPair(f, { 'T-08': { verificationCommands: ['echo verified-by-kit'] } });
+  const refused = refusals(await f.before(draft)), checked = planCheck(f, draft);
+  assert.equal(refused.length, 1, JSON.stringify(refused));
+  assert.match(refused[0], /^PLAN_CHECK_REFUSED .*resumed-together T-08: .*both run echo verified-by-kit:/);
+  assert.equal(checked.status, 1);
+  assert.deepEqual(together(JSON.parse(checked.stdout).planChecks), [['T-08', 'echo verified-by-kit', undefined]]);
+});
