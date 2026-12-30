@@ -130,6 +130,11 @@ test('a check that worked before the limit stopped it is set aside with its toke
     [['TK-1', 'check', 1, 'wf_1-killed0', 3010, 'completed'], [null, 'guard', null, 'wf_1-killed1', 0, 'completed']]);
 });
 
+test('with refused agents set aside, a cut agent stands in for no call whose transcript is missing', async t => {
+  const b = await closed(t), without = agentId => { const meter = b.meter({ killed: [[1, 1, 3000, 'limited'], [1, 6, 0, REFUSED]] }); return { ...meter, subagents: meter.subagents.filter(row => row.agentId !== agentId) }; };
+  for (const agentId of ['wf_1-check0', 'wf_1-exec0', 'wf_1-exec1', 'wf_1-check1', 'wf_1-guard']) assert.match(refusal(b.settle(without(agentId))).reason, NOT_THE_CALLS, agentId);
+});
+
 test('when refused agents are set aside, every Guardian of the folder names this run', async t => {
   const b = await closed(t), renamed = (agentId, line) => { const meter = b.meter({ killed: [[0, 6, 0, REFUSED]] }), { file } = meter.subagents.find(row => row.agentId === agentId);
     const text = readFileSync(file, 'utf8'), changed = text.replace(/Loop config: runId=[^,]+, /, line); assert.notEqual(changed, text); writeFileSync(file, changed); return meter; };

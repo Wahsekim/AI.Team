@@ -84,12 +84,13 @@ function madeBy(expected, agents) {
   return fits(rows) ? rows : null;
 }
 // One usage limit refuses several calls in a row, so a refused agent and its rerun can have other agents between them: when the agents as they stand are not the calls, they are matched again without the refused ones.
-function callAgents({ expected, metered, guardType, runId }) {
+function callAgents({ expected, metered, missing, guardType, runId }) {
   const asTheyStand = madeBy(expected, metered);
   if (asTheyStand) return asTheyStand;
   const rows = madeBy(expected, metered.filter(row => !isRefused(row)));
   const ranAgain = (row, at) => metered.slice(at + 1).some(next => next.agentType === row.agentType && rows.includes(next));
-  need(rows && metered.every((row, at) => !isRefused(row) || ranAgain(row, at)), 'The metered agents are not the calls of this run, in order');
+  // With a transcript missing, an agent that was cut could be taken for the call the missing one made.
+  need(rows && !missing.length && metered.every((row, at) => !isRefused(row) || ranAgain(row, at)), 'The metered agents are not the calls of this run, in order');
   const stray = metered.find(row => row.agentType === guardType && !namesRun(row, runId));
   need(!stray, `Guardian ${stray?.agentId} of the metered run does not name run ${runId}: the meter mixes agents of another run and cannot settle this one. Mark the batch: rw-batch.mjs settle --not-metered "<reason>" --instance <instance-root>`);
   return rows;
@@ -204,7 +205,7 @@ export function settleEngineRun({ launch, close, result, meter, rules }) {
     if (k < account.attempts[i] || checkerCalled(result.results[i])) expected.push({ index: i, attempt: k, duty: 'check', agentType: plan[i].verifierAgentType });
   }
   expected.push({ index: null, attempt: null, duty: 'guard', agentType: guardType });
-  const rows = callAgents({ expected, metered, guardType, runId: result.runId }), abandoned = metered.filter(row => !rows.includes(row));
+  const rows = callAgents({ expected, metered, missing, guardType, runId: result.runId }), abandoned = metered.filter(row => !rows.includes(row));
 
   const findings = abandoned.map(stopped => {
     const later = metered.slice(metered.indexOf(stopped) + 1), alike = later.filter(row => row.agentType === stopped.agentType), callOf = list => expected[rows.indexOf(list.find(row => rows.includes(row)))];

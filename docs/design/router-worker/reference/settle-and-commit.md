@@ -40,7 +40,8 @@ settlement: in the batch's archive folder once the batch is archived.
    agents the meter marks `refused`, and those are set aside too. This second
    pass needs, for each refused agent, a later agent of the same wrapper that
    made a call. It also needs every Guardian of the workflow to name this
-   batch's run id. `refused` (`error`, `status`) means that every answer in
+   batch's run id, and a transcript for every agent the workflow journal
+   started. `refused` (`error`, `status`) means that every answer in
    the transcript is the runtime's usage-limit refusal (`rate_limit`, 429)
    with no usage and no tool call, so the agent did no work. The finding holds the
    ticket (`null` for the Guardian), duty and attempt of the call run again,
