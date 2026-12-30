@@ -453,6 +453,16 @@ for (const [item, name] of [
   assert.deepEqual([hintLines(hinted).length, refusedLines(hinted).length, hintLines(refused).length, refusedLines(refused).length], [1, 0, 0, 1]);
 });
 
+test('worker-report judges every mention of the hand-back in a sentence by itself', () => {
+  const found = item => runPlanChecks([{ id: 'T-01', goal: 'g', acceptance: [item], paths: ['src/a.js'] }], { schemaVersion: 1 })['worker-report']?.findings;
+  for (const [item, name] of [
+    ["The value is not listed in the worker's notes, but the cause must be recorded in the worker's notes.", 'notes'],
+    ["The app shows the hours recorded in the worker's notes, and the cause is explained in the worker's summary.", 'summary'],
+    ["The cause is recorded in the worker's notes, but the value is not listed in the worker's summary.", 'notes'],
+  ]) assert.deepEqual(found(item), [{ ticket: 'T-01', text: NEVER_RECEIVED(item, name) }], item);
+  assert.equal(found("The value is not listed in the worker's notes, and the cause is not recorded in the worker's summary."), undefined);
+});
+
 test('worker-report never refuses the goal, and is silent when the item names a path of the ticket', () => {
   const asked = "The cause is recorded in the worker's notes.";
   assert.deepEqual(goalReport(asked, { rules: { 'worker-report': 'refuse' } }), { mode: 'refuse', applied: true, findings: [{ ticket: 'T-01', text: GOAL_SHOWS(asked), hint: true }] });

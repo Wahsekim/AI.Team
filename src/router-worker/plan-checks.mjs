@@ -140,7 +140,7 @@ const WORKER_SHOWS = [
 ].map(source => new RegExp(source, 'i'));
 // Something said to be kept in the hand-back alone. It is asked for only in the form "is recorded in"; without the auxiliary, or
 // after "that" or "which", the words describe data of a product with a worker of its own.
-const KEPT_THERE = new RegExp(`\\b(?:recorded|stated|noted|listed|explained) in the worker['\u2019]s (${HAND_BACK})(?=[.;:,)]|\\s*$| (?:and|or|with|for|as|before|after|when|if)\\b)`, 'i');
+const KEPT_THERE = new RegExp(`\\b(?:recorded|stated|noted|listed|explained) in the worker['\u2019]s (${HAND_BACK})(?=[.;:,)]|\\s*$| (?:and|or|with|for|as|before|after|when|if)\\b)`, 'gi');
 const AUXILIARY = '(?:is|are|was|were|be|been|being|gets?)', RELATIVE = '\\b(?:that|which) (?:(?:may|must|can|should|will|has|have) )?';
 const ASKED = new RegExp(`(?<!${RELATIVE})\\b${AUXILIARY} (?:(?:also|\\w+ly) )?$`, 'i');
 const OWN_CLAUSE = new RegExp(`(?<!${RELATIVE})\\b${AUXILIARY}\\b`, 'i');
@@ -161,10 +161,10 @@ function namesPath(ticket, text) {
 // `name`: the hand-back as the text calls it when it asks for something there. `rest`: the text without the sentences that speak of it and ask nothing of it.
 function keptThere(ticket, text) {
   const named = namesPath(ticket, text), sentences = text.split(/(?<=[.?!;]\s)/).map(sentence => {
-    const found = KEPT_THERE.exec(sentence);
-    if (!found) return { sentence };
-    const clause = sentence.slice(0, found.index).split(CLAUSE_BREAK).at(-1);
-    return named || NEGATED.test(clause) || shownByProduct(clause) ? { sentence: '' } : { sentence, name: ASKED.test(clause) ? found[1] : undefined };
+    const mentions = [...sentence.matchAll(KEPT_THERE)].map(found => ({ name: found[1], clause: sentence.slice(0, found.index).split(CLAUSE_BREAK).at(-1) }));
+    if (!mentions.length) return { sentence };
+    const open = mentions.filter(({ clause }) => !named && !NEGATED.test(clause) && !shownByProduct(clause));
+    return open.length ? { sentence, name: open.find(({ clause }) => ASKED.test(clause))?.name } : { sentence: '' };
   });
   return { name: sentences.find(({ name }) => name)?.name, rest: sentences.map(({ sentence }) => sentence).join('') };
 }

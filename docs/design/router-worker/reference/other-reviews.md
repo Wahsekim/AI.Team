@@ -114,7 +114,8 @@ one that named every reviewer of its list.
   figure in the harness's completion notice is another quantity: the size of
   the agent's context at its last turn. Each time the prompt cache lapses, the
   whole context is written and counted again, so `tokens` can be several times
-  the notice. The ledger line gives the turns, the cache rebuilds and the last
+  the notice. The ledger line gives the turns, the cache rebuilds (an
+  estimate: a compaction that shrinks the context counts too) and the last
   context beside `tokens`. A meter file made before the meter reported them
   prints `tokens` alone.
 

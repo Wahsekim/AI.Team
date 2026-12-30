@@ -21,6 +21,7 @@ import { linesByKind } from '../router-worker/review-periodic.mjs'
 import { decisionsOf, DECISIONS_FILE } from '../router-worker/scan-decisions.mjs'
 import { openConcerns, CONCERNS_FILE } from '../router-worker/amber-concerns.mjs'
 import { batchStatus, readOpenBatch } from '../router-worker/batch-status.mjs'
+import { METER_BYTES } from '../router-worker/settlement.mjs'
 import { deliveryOf as deliveryRecord, DELIVERY_FILE, STATES } from '../router-worker/batch-deliver.mjs'
 import { FINDINGS_FILE, readFindings } from '../findings/record.mjs'
 import { firstScreen } from './first-screen.mjs'
@@ -218,7 +219,7 @@ function haltTicket(ret) {
 function readSplit(transcripts) {
   if (!transcripts) return null
   try {
-    const out = JSON.parse(execFileSync(process.execPath, [MEASURE_SPAWN, transcripts, '--json'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }))
+    const out = JSON.parse(execFileSync(process.execPath, [MEASURE_SPAWN, transcripts, '--json'], { encoding: 'utf8', maxBuffer: METER_BYTES, stdio: ['ignore', 'pipe', 'pipe'] }))
     return { rows: new Map(out.subagents.map(r => [r.agentId, r])), session: out.session?.harnessEq ?? null }
   } catch (error) {
     return { error: (error.stderr || error.message || String(error)).trim().split('\n')[0] }

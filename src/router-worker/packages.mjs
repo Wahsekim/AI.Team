@@ -21,6 +21,8 @@ const folder = dir => relativePath(dir) && !/[*?[\]{}\\:]/.test(dir) && dir.spli
 // No part of the path is a link, wherever one would point.
 export const inside = (root, path) => { try { return realpathSync(join(root, path)) === join(realpathSync(root), path); } catch { return false; } };
 
+const readTeamFile = (instance, path, fix = '') => { try { return readFileSync(join(instance, path)); } catch (error) { return need(false, `${path} cannot be read (${error.code})${fix}`); } };
+
 function conventionsOf(instance, entry) {
   const path = entry.conventions, at = `package ${entry.name}`;
   need(relativePath(path) && path.split('/')[0].toLowerCase() !== 'kit', `${at}: conventions must be a path in the team's own folder, not under kit/, with no ".."`);
@@ -28,7 +30,7 @@ function conventionsOf(instance, entry) {
   need(stat, `${at}: the conventions file ${path} is missing`);
   need(stat.isFile() && inside(instance, path), `${at}: the conventions file ${path} is not a regular file in the team's folder (a link is not followed)`);
   need(stat.size <= MAX_CONVENTIONS_BYTES, `${at}: the conventions file ${path} holds ${stat.size} bytes, more than ${MAX_CONVENTIONS_BYTES}`);
-  const bytes = readFileSync(join(instance, path));
+  const bytes = readTeamFile(instance, path);
   let text;
   try { text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes); } catch { text = null; }
   need(text !== null && !text.includes('\0'), `${at}: the conventions file ${path} is not UTF-8 text`);
@@ -53,7 +55,7 @@ export function loadPackages({ instance, productRoot }) {
   const file = join(instance, PACKAGES), stat = lstatSync(file, { throwIfNoEntry: false });
   if (!stat) return null;
   need(stat.isFile(), `${PACKAGES} is not a regular file. ${FIX}`);
-  const bytes = readFileSync(file);
+  const bytes = readTeamFile(instance, PACKAGES, `. ${FIX}`);
   let parsed;
   try { parsed = JSON.parse(bytes.toString('utf8')); } catch { need(false, `${PACKAGES} is not valid (not JSON). ${FIX}`); }
   try {
