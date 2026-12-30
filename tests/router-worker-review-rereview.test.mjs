@@ -9,10 +9,15 @@ import { abortBatch } from '../src/router-worker/batch-abort.mjs';
 import { markNotMetered } from '../src/router-worker/batch-settle.mjs';
 import { proposeAcknowledge, acknowledgeEscalation } from '../src/router-worker/escalations.mjs';
 import { heldFindings } from '../src/router-worker/held-work.mjs';
-import { bytesDigest } from '../src/loop/contracts.mjs';
+import { inputOf, workerRules } from '../src/router-worker/batch-input.mjs';
+import { liveTeam } from '../src/router-worker/batch-admission.mjs';
+import { searchScriptOf } from '../src/router-worker/write-boundary.mjs';
+import { compile } from '../src/router-worker/compile.mjs';
+import { bytesDigest, digest } from '../src/loop/contracts.mjs';
 import { objectReview } from '../src/router-worker/review-objection.mjs';
 import { git } from './fixtures/router-worker/standing-team.mjs';
-import { live, ticket, runBatch as openBatch, codePassed, reportOf, failing, transcriptOf, refusal, checker } from './fixtures/router-worker/review.mjs';
+import { live, ticket, batchOf, runBatch as openBatch, codePassed, reportOf, failing, transcriptOf, refusal, checker } from './fixtures/router-worker/review.mjs';
+import { inputFixture } from './fixtures/router-worker/input.mjs';
 import { contest, answerOf, continueWith, SECRET, BOUNDARIES } from './fixtures/router-worker/dialogue.mjs';
 
 // No trigger flags src/list/: a ticket there is reviewed only when it declares itself sensitive, or by decision 14.
@@ -384,7 +389,7 @@ test('the worker is told that a finding was contested, with the reviewer\'s last
   });
   const expected = [secretIn(one.runId, { author: 'contested', lastWord: word })], patch = { patch: one.held, digest: bytesDigest(readFileSync(join(f.root, one.held))) };
   assert.equal(f.lines(FINDINGS_FILE)[0].contested, 'kept');
-  assert.deepEqual(heldFindings(f.root, patch).lines.map(line => JSON.parse(line)), expected);
+  assert.deepEqual(linesOf(heldFindings(f.root, patch)), expected);
   rewriteFindings(f, ({ contested, ...line }) => line);
   assert.deepEqual(workerFindings((await resumeIn(f, 'US-02', one.held)).open), expected);
 });
@@ -396,11 +401,99 @@ test('a legacy rejected line with no finding results gives the worker its summar
   assert.deepEqual(workerFindings(open), [{ reviewer: 'security', ticket: 'US-01', batch: one.runId, summary: 'a token is written in code', result: 'rejected' }]);
 });
 
-test('an edited copy of a held patch, and a ticket that resumes nothing, give the worker no findings', async t => {
-  const f = live(t), one = await heldOnce(f, () => sealFailing(f, 'security', 'US-01', SECRET));
+test('an edited copy of a held patch, and a ticket that resumes nothing, give the worker no findings; an unedited copy in the same batch does', async t => {
+  const f = live(t), OTHER = 'src/list/c.js', { open: first } = await runBatch(f, [ticket('US-01', [PATH], SENSITIVE), ticket('US-05', [OTHER], SENSITIVE)], { [PATH]: '// first\n', [OTHER]: '// first\n' });
+  const made = f.brief('security');
+  assert.equal(f.judge('security', transcriptOf(f, made, { report: failing(failing(reportOf(made), 'US-01', SECRET), 'US-05', SECRET) })).outcome, 'accepted');
+  close(f, first.runId);
   mkdirSync(join(f.root, 'handoff'), { recursive: true });
-  writeFileSync(join(f.root, 'handoff/work.patch'), f.read(one.held).replace('+// first', '+// edited'));
-  const { open } = await runBatch(f, [ticket('US-02', [PATH], { resume: 'handoff/work.patch', continues: 'US-01', replan }), ticket('US-03', ['src/list/b.js'])], { [PATH]: '// again\n', 'src/list/b.js': '// b\n' });
-  assert.equal(workerFindings(open), null);
-  assert.ok(!open.args.plan[1].brief.includes(HELD_FOR));
+  const copy = (id, change) => { writeFileSync(join(f.root, `handoff/${id}.patch`), change(f.read(`reviews/held/${first.runId}/${id}.patch`))); return { resume: `handoff/${id}.patch`, continues: id, replan }; };
+  const { open } = await runBatch(f, [ticket('US-02', [PATH], copy('US-01', text => text.replace('+// first', '+// edited'))), ticket('US-03', ['src/list/b.js']), ticket('US-04', [OTHER], copy('US-05', text => text))],
+    { [PATH]: '// again\n', 'src/list/b.js': '// b\n', [OTHER]: '// first\n// again\n' });
+  assert.deepEqual([0, 1].map(i => workerFindings(open, i)), [null, null]);
+  assert.deepEqual(workerFindings(open, 2), [secretIn(first.runId, { ticket: 'US-05', id: 'S-US-05-1', file: OTHER })]);
+});
+
+// What the compiler gets for the ticket that resumes `patch`, and the exec brief of the fixture's ticket with `margin` characters
+// spare beside what it holds without findings.
+const heldFor = (f, patch) => heldFindings(f.root, { patch, digest: bytesDigest(readFileSync(join(f.root, patch))) });
+const linesOf = held => held.findings.map(({ line }) => JSON.parse(line));
+function compiledFor(held, margin) {
+  const compiled = (max, extra) => { const input = inputFixture({ standing: true }); input.policy.maxBriefChars = max; input.mandate.policyDigest = digest(input.policy); Object.assign(input.mandate, extra); return compile(input, { standingBatch: true }); };
+  const plain = compiled(100000).renderedBriefs.exec.length, result = compiled(plain + margin, { heldFindings: held });
+  return { ...result, plain, exec: result.renderedBriefs?.exec };
+}
+// US-01 is rejected and US-02, which depends on it, is held with it; US-09 is rejected in the same batch and has no part in either.
+async function heldDependency(t) {
+  const f = live(t), { open } = await runBatch(f, [...sharedBatch(), ticket('US-09', ['src/list/c.js'], SENSITIVE)], { ...sharedWork, 'src/list/c.js': '// c\n' });
+  const made = f.brief('security');
+  assert.equal(f.judge('security', transcriptOf(f, made, { report: failing(failing(reportOf(made), 'US-01', SECRET), 'US-09', SECRET) })).outcome, 'accepted');
+  close(f, open.runId);
+  return { f, runId: open.runId, patch: `reviews/held/${open.runId}/US-02.patch` };
+}
+
+test('a list with no room in the brief names the record, and the ticket, batch and id of each finding left out, the resumed work\'s only', async t => {
+  const { f, runId, patch } = await heldDependency(t);
+  assert.deepEqual(f.lines(FINDINGS_FILE).map(line => line.ticket), ['US-01', 'US-09']);
+  for (const legacy of [false, true]) {
+    if (legacy) rmSync(join(f.root, FINDINGS_FILE));
+    const held = heldFor(f, patch), named = legacy ? `reviews/tickets.jsonl US-01@${runId}` : `${FINDINGS_FILE} US-01@${runId}: S-US-01-1`;
+    for (const margin of legacy ? [200] : [200, 610]) {
+      const { exec, plain, errors } = compiledFor(held, margin);
+      assert.equal(errors, undefined, JSON.stringify(errors));
+      assert.ok(exec.length <= plain + margin);
+      assert.ok(exec.includes(named), `${margin} characters spare name ${named}`);
+      assert.ok(!exec.includes('US-09'), 'the finding of a ticket the work has no part in is not named');
+      assert.ok(!exec.split('\n').some(line => line.startsWith('{"reviewer"')));
+    }
+  }
+});
+
+test('ids that do not all fit are counted, then one sentence gives the count, the record and the resumed ticket, and with no room for it the brief is refused', async t => {
+  const { f, runId, patch } = await heldDependency(t), [first, ...rest] = f.lines(FINDINGS_FILE);
+  writeFileSync(join(f.root, FINDINGS_FILE), [...Array.from({ length: 30 }, (_, i) => ({ ...first, id: `S-US-01-${i + 1}` })), ...rest].map(line => JSON.stringify(line) + '\n').join(''));
+  const held = heldFor(f, patch), some = compiledFor(held, 300), last = compiledFor(held, 160), none = compiledFor(held, 20);
+  const ids = some.exec.match(/S-US-01-\d+/g);
+  assert.ok(ids.length > 1 && ids.length < 30);
+  assert.ok(some.exec.includes(`${30 - ids.length} more`), 'the rest are counted');
+  assert.match(last.exec, new RegExp(`30 review findings .*US-02@${runId}.*reviews/findings\\.jsonl`));
+  assert.ok(!last.exec.includes('S-US-01-1'));
+  assert.equal(none.errors?.[0].code, 'BRIEF_LIMIT_EXCEEDED');
+  assert.match(none.errors[0].reason, /characters of it name the review findings that held the work it resumes/);
+  assert.ok(none.errors[0].briefChars.exec > none.plain + 20);
+});
+
+test('a record of more findings than any brief can list gives the newest of them and counts the others', async t => {
+  const f = live(t), one = await heldOnce(f, () => sealFailing(f, 'security', 'US-01', SECRET)), [kept] = f.lines(FINDINGS_FILE), long = '"'.repeat(300);
+  const many = Array.from({ length: 1400 }, (_, i) => ({ ...kept, id: `S-US-01-${i + 1}`, summary: long, closure: long, at: new Date(Date.UTC(2026, 0, 1) + i * 1000).toISOString() }));
+  writeFileSync(join(f.root, FINDINGS_FILE), many.map(line => JSON.stringify(line) + '\n').join(''));
+  const { exec, errors, heldFindings: counts } = compiledFor(heldFor(f, one.held), 3000);
+  assert.equal(errors, undefined, JSON.stringify(errors));
+  assert.equal(counts.shown + counts.leftOut, 1400);
+  assert.ok(exec.includes(`${counts.leftOut} of the 1400 findings are not shown`));
+  const shown = exec.split('\n').filter(line => line.startsWith('{"reviewer"')).map(line => Number(JSON.parse(line).id.split('-').at(-1)));
+  assert.ok(shown.length > 0 && shown.every(n => n > 1300), `the newest are shown: ${shown}`);
+});
+
+test('a record is read as data: text is one bounded line, a field that is not text is dropped, and a line that is no object is skipped', async t => {
+  const f = live(t), one = await heldOnce(f, () => sealFailing(f, 'security', 'US-01', SECRET)), [kept] = f.lines(FINDINGS_FILE);
+  const written = entries => writeFileSync(join(f.root, FINDINGS_FILE), entries.map(entry => JSON.stringify(entry) + '\n').join(''));
+  written([5, 'text', ['list'], { ...kept, summary: `a\nb${'s'.repeat(5000)}`, closure: { do: 'this' }, rule: ['r'], file: 7, line: 'three', rationale: { reason: { say: 'so' } } },
+    { ...kept, id: { a: 1 }, summary: 9, closure: `c\u2028${'c'.repeat(5000)}`, contested: 'kept', rationale: { reason: `w\nw${'w'.repeat(5000)}` } }]);
+  const [first, second, ...more] = linesOf(heldFor(f, one.held)), base = { reviewer: 'security', ticket: 'US-01', batch: one.runId };
+  assert.deepEqual(more, []);
+  assert.deepEqual(first, { ...base, id: 'S-US-01-1', summary: `a?b${'s'.repeat(297)}`, result: 'accepted-by-author', author: 'accepted' });
+  assert.deepEqual(second, { ...base, rule: SECRET, file: PATH, line: 3, closure: `c?${'c'.repeat(298)}`, result: 'accepted-by-author', author: 'contested', lastWord: `w?w${'w'.repeat(997)}` });
+});
+
+test('the brief of a ticket that resumes nothing is the one compiled without the findings field, in a team whose record holds findings', async t => {
+  const f = live(t);
+  await heldOnce(f, () => sealFailing(f, 'security', 'US-01', SECRET));
+  const own = ticket('US-03', ['src/list/b.js']), head = git(f.product, 'rev-parse', 'HEAD').trim(), { open } = await runBatch(f, [own], { 'src/list/b.js': '// b\n' });
+  const { profile, limits, productRoot } = liveTeam(f.kit, f.root), { plan: [{ brief, verifierBrief, agentType, verifierAgentType }] } = open.args;
+  const input = inputOf(own, { batch: batchOf(own), profile, limits, productRoot, wrappers: { exec: agentType, check: verifierAgentType, guard: 'g' }, product: { head }, searchScript: searchScriptOf(f.kit), allPaths: own.paths, gitCommands: [], rules: workerRules(f.root) });
+  assert.ok(!Object.hasOwn(input.mandate, 'heldFindings'));
+  const { exec, check } = compile(input, { standingBatch: true }).renderedBriefs;
+  assert.deepEqual([brief, verifierBrief].map(bytesDigest), [exec, check].map(bytesDigest));
+  assert.ok(!/\n\nThe following canonical JSON is task data/.test(brief), 'an absent section leaves no empty line');
 });

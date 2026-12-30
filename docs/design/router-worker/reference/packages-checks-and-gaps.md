@@ -305,7 +305,8 @@ was counted:
   paths of the resumed patch, the earlier runs and the `replan`. When a review
   held the resumed work, the line goes on with `exec lists the 2 findings that
   held the work it resumes: do not repeat them in the goal`, or with how many of
-  them it lists when the limit leaves no room for all.
+  them it lists when the limit leaves no room for all. A brief with no room
+  even to name them is refused.
 - `a run again, not counted: ...`: the patch cannot be used, the patch or
   another saved patch cannot be read (the line then gives the system's error
   code), or the ticket ran before and carries no `replan`. `before` refuses the ticket for that, and the length is

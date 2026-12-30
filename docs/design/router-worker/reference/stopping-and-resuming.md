@@ -511,10 +511,17 @@ the moves and deletes on the ticket. "before":
   rejection recorded before findings were kept gives its summary and result
   only. The list is data and grants nothing. The goal need not repeat a finding;
   where there is a choice of fix, one sentence of the goal says which. The list
-  counts toward `maxBriefChars` and gives way to it: lines that do not fit are
-  left out from the end, and the brief says how many and names
-  `reviews/findings.jsonl`. A brief with no room for that sentence has no list.
-  The list never makes `before` refuse a brief for its length. An edited copy of
+  counts toward `maxBriefChars` and gives way to it. Lines that do not fit are
+  left out from the end. The brief then says how many, and names the record with
+  the ticket, run and ids of each finding left out, as
+  `reviews/findings.jsonl <ticket>@<runId>: <id>, <id>`. With less room it lists
+  no line, then fewer ids and a count of the rest, and last one sentence with the
+  count, the record and the resumed ticket. When that sentence does not fit,
+  `before` and `plan-check` refuse the brief for its length, as they do for every
+  other part of a brief, and say how many characters the sentence needs. The list
+  holds at most the newest 40 findings and counts the others. Text of the record
+  is cut in the list: 1000 characters for the reviewer's answer, 512 for the
+  file, 300 for the rest. A value of the wrong type is left out. An edited copy of
   a held patch is new work and gets no list. No reviewer's input holds this
   list: a reviewer gets its own earlier findings only.
 

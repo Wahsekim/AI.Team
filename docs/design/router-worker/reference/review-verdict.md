@@ -415,7 +415,8 @@ is not yet shown by a live run.
   (`{ticket, batch, id, rule, file, line, summary, result}`, with `closure`
   when the record has it, and with the
   rationale's reason as `lastWord` when the reviewer's second answer gave
-  it, or as `noAnswer` when no second answer came and the reason says why).
+  it, or as `noAnswer` when no second answer came and the reason says why;
+  in a split review the saved answers of its calls tell which).
   A line longer than 1000 characters is folded, as every line of a brief
   is. A line with no finding results gives `{ticket, batch, summary,
   result}` from its `finding`. A ticket that resumes nothing, or a copy
