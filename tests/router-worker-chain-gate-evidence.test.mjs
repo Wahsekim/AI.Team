@@ -1,11 +1,12 @@
 // `close --session` on a run that was cut and resumed: the stop for the Guardian's finding shows what the transcripts say of the output gate.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { appendFileSync, existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { makeBudget } from '../scripts/lib/workflow-harness.mjs';
 import { live, engineRun, agentsOf } from './fixtures/router-worker/review.mjs';
 import { RETURN_FILE } from '../src/router-worker/batch-files.mjs';
+import { digest } from '../src/loop/contracts.mjs';
 import { meterOf } from './fixtures/router-worker/meter.mjs';
 import { TWO, FILES, GATE, answered, bounded, close, finish, json, keep, pastIn, said, sessionOf } from './fixtures/router-worker/chain.mjs';
 
@@ -113,16 +114,18 @@ test('a --past printed before there was evidence passes the same stop, and the f
   assert.match(gateLines(run)[0], new RegExp(`at or over the stop line of ${stopLine}`)); assert.equal(gateOf(f).reached, true);
 });
 
-test('the session is metered once for a closed batch: the line that goes on shows the figures on record', async t => {
-  const { f, runId, close, folder } = await resumed(t), first = close(); rmSync(folder, { recursive: true });
-  const again = close('--past', pastIn(first)); assert.equal(again.status, 0, said(again));
-  assert.deepEqual(gateLines(again).map(line => line.trim()), gateLines(first).map(line => line.trim())); assert.deepEqual([recorded(f).length, metered(f, runId)], [1, 1]);
+test('every close reads the transcripts again, and a reading it already recorded is not recorded twice', async t => {
+  const { f, runId, close } = await resumed(t), first = close(), again = close('--past', pastIn(first)); assert.equal(again.status, 0, said(again));
+  assert.deepEqual(gateLines(again).map(line => line.trim()), gateLines(first).map(line => line.trim())); assert.deepEqual([recorded(f).length, metered(f, runId)], [1, 2]);
 });
 
-test('a line of the record that was changed or cut is not shown: the session is metered again', async t => {
+test('the figures shown are never those of the record: a line that was changed, sealed again, cut or made unreadable changes neither them nor the stop', async t => {
   const { f, stopLine, close } = await resumed(t); close();
-  writeFileSync(join(f.root, RECORD), f.read(RECORD).replace('"outputTokens":500', '"outputTokens":1')); appendFileSync(join(f.root, RECORD), 'null\n{"cut');
-  assert.match(gateLines(close())[0], new RegExp(`500 output tokens, below the stop line of ${stopLine}`));
+  const [{ digest: _, ...body }] = recorded(f), sealed = change => { const line = { ...body, ...change }; return JSON.stringify({ ...line, digest: digest(line) }); };
+  writeFileSync(join(f.root, RECORD), [f.read(RECORD).trim().replace('"outputTokens":500', '"outputTokens":1'), sealed({ gate: { ...body.gate, outputTokens: 100, stopLine: 50, complete: false } }), sealed({ gate: null }),
+    '{"value":1e999}', 'null', '{"cut'].join('\n'));
+  const run = close(); stoppedAtFinding(run);
+  assert.deepEqual(gateLines(run).map(line => line.trim()), [`output gate, by the transcripts: 500 output tokens, below the stop line of ${stopLine}`]);
 });
 
 test('settle reads the same folder to the same figures', async t => {

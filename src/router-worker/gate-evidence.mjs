@@ -40,20 +40,22 @@ async function meterOf({ o, commands }) {
   return { meter: readJSON(ran.out) };
 }
 
-// One line for the summary of `close`: the figures, read once for a closed batch, or why there are none.
+// One line for the summary of `close`: the figures, or why there are none. They are read from the transcripts each time:
+// the record keeps a reading and gives none back, so a line of it that was changed shows nowhere.
 export async function gateEvidence({ s, o, commands }) {
   const { runId, batch, after: { record: after } } = s, file = join(o.root, EVIDENCE);
-  const kept = linesOf(file).findLast(line => intact(line, STAGE) && line.runId === runId && line.afterDigest === after.digest);
-  if (kept) return saidOf(kept.gate);
   try {
     const { meter, problem } = await meterOf({ o, commands });
     if (problem) return `no evidence on the output gate: ${problem}`;
     const result = readJSON(s.open ? join(o.root, RETURN_FILE) : join(o.root, ARCHIVE, runId, 'return.json'));
     if (digest(result) !== after.returnDigest) return 'no evidence on the output gate: the engine return kept for this batch is missing or was changed';
     const gate = gateOf(engineRunSettled({ batch, after, result, meter, rules: loadRetryRules({ instanceRoot: o.root }) }), batch.args.guardianAgentType);
-    const body = { stage: STAGE, runId, afterDigest: after.digest, finding: 'GUARDIAN_ATTENTION', gate, at: new Date().toISOString() };
-    mkdirSync(join(o.root, 'reviews'), { recursive: true });
-    appendToLedger(file, `${JSON.stringify({ ...body, digest: digest(body) })}\n`);
+    const kept = line => { try { return intact(line, STAGE) && line.runId === runId && line.afterDigest === after.digest && digest(line.gate) === digest(gate); } catch { return false; } };
+    if (!linesOf(file).some(kept)) {
+      const body = { stage: STAGE, runId, afterDigest: after.digest, finding: 'GUARDIAN_ATTENTION', gate, at: new Date().toISOString() };
+      mkdirSync(join(o.root, 'reviews'), { recursive: true });
+      appendToLedger(file, `${JSON.stringify({ ...body, digest: digest(body) })}\n`);
+    }
     return saidOf(gate);
   } catch (error) { return `no evidence on the output gate: ${error instanceof Refusal ? error.message : causeOf(error)}`; }
 }

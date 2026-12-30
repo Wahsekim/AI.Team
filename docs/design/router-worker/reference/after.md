@@ -352,10 +352,11 @@ not known whole, as for one that was cut or refused, the figures are lower
 bounds and the line names the agent. The figures are evidence: they pass no
 stop and make none, and the `--past` value stays the same. A value printed
 before there were figures still passes the stop, and the summary then shows the
-figures beside it. They are one sealed line per closed batch in
+figures beside it. Each reading is one sealed line in
 `reviews/gate-evidence.jsonl` (`stage: "gate-evidence"`, `runId`, `afterDigest`,
-`finding`, `gate`, `at`), and a later `close` with `--session` shows that line
-again without the meter. When the session cannot be read or is not that of the
+`finding`, `gate`, `at`). A later `close` with `--session` reads the transcripts
+again and shows nothing from that file; a reading equal to one on record is not
+written twice. When the session cannot be read or is not that of the
 run, the line gives the reason, nothing is recorded and the stop is as without
 the flag.
 
