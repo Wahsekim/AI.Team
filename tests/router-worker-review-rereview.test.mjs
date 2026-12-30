@@ -486,6 +486,13 @@ test('a record is read as data: text is one bounded line, a field that is not te
   assert.deepEqual(second, { ...base, rule: SECRET, file: PATH, line: 3, closure: `c?${'c'.repeat(298)}`, result: 'accepted-by-author', author: 'contested', lastWord: `w?w${'w'.repeat(997)}` });
 });
 
+test('text of a record that starts with blank space reaches the worker without it, so that the bound cuts none of what was said', async t => {
+  const f = live(t), one = await heldOnce(f, () => sealFailing(f, 'security', 'US-01', SECRET)), [kept] = f.lines(FINDINGS_FILE), blank = ' '.repeat(1000);
+  writeFileSync(join(f.root, FINDINGS_FILE), JSON.stringify({ ...kept, summary: `${blank}said`, closure: `${blank}do this`, contested: 'kept', rationale: { reason: `${blank}because` } }) + '\n');
+  const [{ summary, closure, lastWord }] = linesOf(heldFor(f, one.held));
+  assert.deepEqual([summary, closure, lastWord], ['said', 'do this', 'because']);
+});
+
 test('an identifier of a record longer than its bound is left out of the worker\'s list, not cut into the same text as another', async t => {
   const f = live(t), one = await heldOnce(f, () => sealFailing(f, 'security', 'US-01', SECRET)), [kept] = f.lines(FINDINGS_FILE);
   const written = entries => writeFileSync(join(f.root, FINDINGS_FILE), entries.map(entry => JSON.stringify(entry) + '\n').join(''));

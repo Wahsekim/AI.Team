@@ -48,8 +48,8 @@ function splitAnswers(instance, runId, reviewer, attempt) {
 }
 
 // A record can be damaged or edited: a value that is not text is left out, and text is one line within the bound its writer keeps.
-// It is not trimmed again: the writer's own cut can end in a space.
-const textIn = (entry, bounds) => Object.fromEntries(Object.entries(bounds).filter(([key]) => typeof entry[key] === 'string').map(([key, max]) => [key, plain(entry[key]).slice(0, max)]));
+// Its end is not trimmed again: the writer's own cut can end in a space.
+const textIn = (entry, bounds) => Object.fromEntries(Object.entries(bounds).filter(([key]) => typeof entry[key] === 'string').map(([key, max]) => [key, plain(entry[key].trimStart()).slice(0, max)]));
 const atOf = entry => typeof entry.at === 'string' ? entry.at : '';
 
 // The findings that held the work of `held` ([{ runId, ticket, reviewer }]), each with the file that records it and when it was
@@ -66,7 +66,7 @@ function findingsOf(instance, held) {
     const unmarked = entry => second && (!answers || answers.some(answer => same(answer.id, entry.id) && answer.reason === entry.rationale.reason)) ? 'lastWord' : 'noAnswer';
     const saidOf = entry => ({ kept: 'lastWord', unanswered: 'noAnswer' })[entry.contested] ?? unmarked(entry);
     if (own.length) return own.map(entry => {
-      const reason = typeof entry.rationale?.reason === 'string' ? plain(entry.rationale.reason) : '', { closure, ...text } = textIn(entry, { id: Infinity, rule: Infinity, file: Infinity, summary: 300, closure: 300 });
+      const reason = typeof entry.rationale?.reason === 'string' ? plain(entry.rationale.reason.trimStart()) : '', { closure, ...text } = textIn(entry, { id: Infinity, rule: Infinity, file: Infinity, summary: 300, closure: 300 });
       return { record: FINDINGS, at: atOf(entry), finding: { reviewer, ticket, batch: runId, id: text.id, rule: text.rule, file: text.file, ...(Number.isInteger(entry.line) ? { line: entry.line } : {}), summary: text.summary, ...(closure ? { closure } : {}), result: entry.result,
         author: contested(entry) || reason ? 'contested' : 'accepted', ...(reason ? { [saidOf(entry)]: reason } : {}) } };
     });
