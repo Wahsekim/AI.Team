@@ -166,6 +166,19 @@ test('a recorded periodic review of each reviewer unblocks before; the meter row
   assert.equal(opened.errors, undefined, JSON.stringify(opened.errors));
 });
 
+test('the ledger line of a reviewer call says how its tokens came about; a meter row from before those figures prints as it did', async t => {
+  const { f } = await due(t);
+  const judge = (reviewer, figures) => {
+    const made = f.periodicBrief(reviewer), file = transcriptOf(f, made);
+    return f.periodic(reviewer, file, { meter: { subagents: [{ agentId: `a-${reviewer}`, workflowRunId: null, agentType: made.record.wrapper, file, harnessEq: 420000, finished: true, ...figures }] } });
+  };
+  const shown = judge('security', { uniqueMessages: 12, cacheRebuilds: 3, lastContext: 90000 }), before = judge('architect', { uniqueMessages: 12 });
+  assert.deepEqual([shown.tokens, shown.authorizedTokens, shown.overrun], [420000, 300000, true], 'the comparison stays on the tokens written');
+  assert.match(f.ledger(), / security ACCEPTED .*; 420000 token\(s\) of 300000 authorized, over \(written in 12 turn\(s\), 3 cache rebuild\(s\), last context 90000\); nothing is held\./);
+  assert.match(f.ledger(), / architect ACCEPTED .*; 420000 token\(s\) of 300000 authorized, over; nothing is held\./);
+  assert.equal(before.overrun, true);
+});
+
 test('a periodic report handed back through SubagentHandback, as Claude Code 2.1.333 returns it, is accepted', async t => {
   const { f } = await due(t);
   const made = f.periodicBrief('security'), handback = `Done.\n\n\`\`\`json\n${JSON.stringify(reportOf(made))}\n\`\`\`\n`;

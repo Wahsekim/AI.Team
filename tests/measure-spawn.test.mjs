@@ -312,6 +312,28 @@ test('the first turn is the first message id, its four classes the max over its 
   assert.equal(r.subagents[0].firstTurn, null, 'no assistant entry: no first turn, not a turn of 0')
 })
 
+test('lastContext is the last turn that has usage, all four classes; cacheRebuilds counts the turns that read under half of the prompt before', async () => {
+  const turns = (id, ...usages) => usages.map((u, i) => assistant(`${id}${i}`, usage(...u), id))
+  const rows = {
+    steady: turns('steady', [2, 10000, 0, 50], [3, 500, 10000, 60], [4, 700, 10500, 70]),
+    twodrops: turns('twodrops', [2, 10000, 0, 50], [2, 10500, 0, 60], [2, 500, 10500, 60], [2, 11200, 100, 80]),
+    onlyturn: turns('onlyturn', [2, 10000, 0, 50]),
+    half: turns('half', [0, 6000, 4000, 9000], [0, 100, 5000, 1]),
+    underhalf: turns('underhalf', [0, 6000, 4000, 9000], [0, 100, 4999, 1]),
+    streamed: [...turns('streamed', [2, 10000, 0, 50]), assistant('s2', usage(3, 500, 10000, 1), 'streamed'), assistant('s2', usage(3, 500, 10000, 90), 'streamed')],
+    noanswer: turns('noanswer', [2, 10000, 0, 50], [0, 0, 0, 0], [3, 500, 10000, 60], [0, 0, 0, 0]),
+    refused: [refusalEntry('refused')],
+    silent: [{ type: 'user', message: { role: 'user', content: 'x' } }],
+  }
+  const s = makeSession({ mainRows: [], agents: Object.entries(rows).map(([id, entries]) => ({ id, meta: { finished: true }, rows: entries })) })
+  const { subagents } = JSON.parse((await exec('node', [SCRIPT, s.sessionDir, '--json'])).stdout)
+  assert.deepEqual(Object.fromEntries(subagents.map(a => [a.agentId, [a.lastContext, a.cacheRebuilds]])), {
+    steady: [11274, 0], twodrops: [11382, 2], onlyturn: [10052, 0], half: [5101, 0], underhalf: [5100, 1],
+    streamed: [10593, 0], noanswer: [10563, 0], refused: [0, 0], silent: [0, 0],
+  })
+  assert.equal(subagents.find(a => a.agentId === 'twodrops').harnessEq, 32208, 'the lifecycle figure still counts every write')
+})
+
 const toolTurn = (id, u, agentId, blocks) => {
   const row = assistant(id, u, agentId)
   row.message.content = blocks.map(([blockId, name]) => ({ type: 'tool_use', id: blockId, name, input: {} }))

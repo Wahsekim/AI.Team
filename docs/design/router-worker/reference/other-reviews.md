@@ -110,6 +110,13 @@ one that named every reviewer of its list.
   tokens from the row of the reviewer's wrapper whose file is the judged
   transcript, against `authorizationPerReviewerCall`; an overrun is recorded
   and holds nothing. Without `--meter`, `tokens` and `overrun` are null.
+  `tokens` is input plus cache creation, summed over the call's turns. The
+  figure in the harness's completion notice is another quantity: the size of
+  the agent's context at its last turn. Each time the prompt cache lapses, the
+  whole context is written and counted again, so `tokens` can be several times
+  the notice. The ledger line gives the turns, the cache rebuilds and the last
+  context beside `tokens`. A meter file made before the meter reported them
+  prints `tokens` alone.
 
 `reviews/periodic.jsonl`, one sealed line per judgment: `{schemaVersion: 1,
 stage: "periodic-review", id, reviewer, attempt, briefAttempt, briefDigest,

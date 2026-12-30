@@ -55,6 +55,9 @@ export function append(instance, kind, body, words) {
   appendLedger(instance, kind, line);
   return line;
 }
+// Empty for a meter row made before the meter reported these figures.
+export const contextWords = row => [row?.uniqueMessages, row?.cacheRebuilds, row?.lastContext].every(Number.isSafeInteger)
+  ? ` (written in ${row.uniqueMessages} turn(s), ${row.cacheRebuilds} cache rebuild(s), last context ${row.lastContext})` : '';
 // A ledger line is written once for each line of the review, however often this runs.
 export function completeLedger(instance, kind, id) {
   const path = join(instance, LEDGER), lines = linesOf(instance, kind).filter(line => line.id === id && line.ledgerLine);
