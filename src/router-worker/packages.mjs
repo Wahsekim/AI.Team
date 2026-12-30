@@ -82,12 +82,23 @@ export function packagedTicket(batch, team, ticket) {
   const unread = (ticket.readFirst ?? []).find(path => !path.startsWith(`${own.dir}/`) && !own.interfaces.some(pattern => globOf(pattern).test(path)));
   needNone(gather(() => refuse(outside === undefined, `Ticket ${ticket.id} writes ${outside}, outside the folder of its package ${own.name} (${own.dir}/): ${SHARED}`),
     () => refuse(unread === undefined, `Ticket ${ticket.id} reads first ${unread}, outside the folder of its package ${own.name} (${own.dir}/) and in none of its interfaces (${own.interfaces.join(', ') || 'none'}); its brief lets it read only those outside the folder. Drop the path from readFirst, or add it to the package's interfaces`)));
-  if (ticket.verificationCommands || !own.verificationCommands) return ticket;
-  const unlisted = own.verificationCommands.find(command => !batch.verificationCommands.includes(command));
+  const commands = commandsOf(team, ticket);
+  if (commands === ticket.verificationCommands) return ticket;
+  const unlisted = commands.find(command => !batch.verificationCommands.includes(command));
   refuse(unlisted === undefined, `Ticket ${ticket.id}: package ${own.name} verifies with ${unlisted}, which is not one of the batch's verificationCommands; add it to the batch's verificationCommands, or give the ticket its own verificationCommands, chosen from the batch's list`);
-  return { ...ticket, verificationCommands: own.verificationCommands };
+  return { ...ticket, verificationCommands: commands };
 }
 export const packageOf = (team, ticket) => ticket.package === undefined ? null : team.packages.find(entry => entry.name.toLowerCase() === ticket.package.toLowerCase());
+const commandsOf = (team, ticket) => ticket.verificationCommands ?? packageOf(team, ticket)?.verificationCommands;
+
+// The tickets of a draft with the commands each will run. What the packages check refuses is left for it to say: such a ticket stays as written.
+export function withPackageCommands({ instance, productRoot, tickets }) {
+  if (!tickets.some(ticket => typeof ticket.package === 'string')) return tickets;
+  let team;
+  try { team = loadPackages({ instance, productRoot }); } catch (error) { if (!isPackagesError(error)) throw error; }
+  if (!team) return tickets;
+  return tickets.map(ticket => { const commands = typeof ticket.package === 'string' ? commandsOf(team, ticket) : undefined; return commands ? { ...ticket, verificationCommands: commands } : ticket; });
+}
 
 // ADR 0010, amendment of 2026-11-27: each path a ticket changed that another package reads, by the packages the batch froze.
 export const interfaceChanges = (frozen, tickets) => tickets.flatMap(ticket => ticket.changedPaths.flatMap(path => {

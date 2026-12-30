@@ -7,6 +7,7 @@ import { intact } from './batch-record.mjs';
 import { literal } from './read-first.mjs';
 import { goneIn } from './undeclared-delete.mjs';
 import { slowCommands, commandsMeasured } from './slow-command.mjs';
+import { withPackageCommands } from './packages.mjs';
 
 // The plan checks of a batch draft (batch-reference.md, "Plan checks"): rules a team proved by hand, run by before and by
 // rw-batch.mjs plan-check. Each rule's mode comes from the team's profiles/plan-checks.json.
@@ -137,20 +138,46 @@ const WORKER_SHOWS = [
   `\\bpass(?:es|ed)?\\b${WITHIN}\\b(?:runs of the worker|the worker['\u2019]s (?:\\w+ ){0,2}runs)\\b`,
   `\\bthe worker\\b${WITHIN}\\b(?:re-?)?(?:runs?|ran) ${THE}(?:\\w+ )?${PROOF}\\b`,
 ].map(source => new RegExp(source, 'i'));
-// Something kept in the hand-back alone. No finding when the text names a path, where it can be read, or when the product shows the notes of a worker of its own.
-const KEPT_THERE = new RegExp(`(?<!\\b(?:not|never) (?:be )?)\\b(?:recorded|stated|noted|listed|explained) in the worker['\u2019]s (${HAND_BACK})(?=[.;:,)]|\\s*$| (?:and|or|with|for|as|before|after|when|if)\\b)`, 'i');
-const DISPLAYS = /\b(?:shows?|displays?|lists?|prints?|renders?|exports?)\b/i;
-function keptThere(ticket, text) {
-  const found = KEPT_THERE.exec(text);
-  return found && !PATH.test(text) && !listOfText(ticket.paths).some(path => text.includes(path)) && !DISPLAYS.test(text.slice(0, found.index).split(/[.;]\s/).at(-1)) ? found[1] : null;
+// Something said to be kept in the hand-back alone. It is asked for only in the form "is recorded in"; without the auxiliary, or
+// after "that" or "which", the words describe data of a product with a worker of its own.
+const KEPT_THERE = new RegExp(`\\b(?:recorded|stated|noted|listed|explained) in the worker['\u2019]s (${HAND_BACK})(?=[.;:,)]|\\s*$| (?:and|or|with|for|as|before|after|when|if)\\b)`, 'i');
+const AUXILIARY = '(?:is|are|was|were|be|been|being|gets?)', RELATIVE = '\\b(?:that|which) (?:(?:may|must|can|should|will|has|have) )?';
+const ASKED = new RegExp(`(?<!${RELATIVE})\\b${AUXILIARY} (?:(?:also|\\w+ly) )?$`, 'i');
+const OWN_CLAUSE = new RegExp(`(?<!${RELATIVE})\\b${AUXILIARY}\\b`, 'i');
+const NEGATED = /\b(?:no|not|never|nothing|none|neither|nor|without|cannot)\b(?!-)|n['\u2019]t\b/i;
+const DISPLAYS = /(?<!\b(?:the|an?|each|every|this|its) )\b(?:shows?|displays?|lists?|prints?|renders?|exports?)\b/i;
+const CLAUSE_BREAK = /[.;:]\s|,? but |, (?:and|so|then) /i;
+// The product shows the notes when they are in the object of its verb: "shows the hours recorded in", "lists those that are recorded in".
+function shownByProduct(clause) {
+  const parts = clause.split(DISPLAYS), object = parts.at(-1);
+  return parts.length > 1 && (/^ that\b/i.test(object) || !OWN_CLAUSE.test(object));
 }
-const restsOnWorker = (ticket, text) => keptThere(ticket, text) !== null || WORKER_SHOWS.some(pattern => pattern.test(text));
+// Unlike PATH, which "pass/fail" matches too: an extension, a slash at the end, or a path or folder of the ticket.
+function namesPath(ticket, text) {
+  const paths = listOfText(ticket.paths), folders = paths.map(path => path.replace(/[^/]*[*?[{].*$/, '')).filter(folder => folder.endsWith('/'));
+  return paths.some(path => text.includes(path)) || text.split(/[\s,;:()'"`]+/).map(word => word.replace(/[.!?]+$/, ''))
+    .some(word => /\w\/$|\/[^/]*\.\w+$/.test(word) || folders.some(folder => word.startsWith(folder)));
+}
+// `name`: the hand-back as the text calls it when it asks for something there. `rest`: the text without the sentences that speak of it and ask nothing of it.
+function keptThere(ticket, text) {
+  const named = namesPath(ticket, text), sentences = text.split(/(?<=[.?!;]\s)/).map(sentence => {
+    const found = KEPT_THERE.exec(sentence);
+    if (!found) return { sentence };
+    const clause = sentence.slice(0, found.index).split(CLAUSE_BREAK).at(-1);
+    return named || NEGATED.test(clause) || shownByProduct(clause) ? { sentence: '' } : { sentence, name: ASKED.test(clause) ? found[1] : undefined };
+  });
+  return { name: sentences.find(({ name }) => name)?.name, rest: sentences.map(({ sentence }) => sentence).join('') };
+}
+function restsOnWorker(ticket, text) {
+  const { name, rest } = keptThere(ticket, text);
+  return name !== undefined || WORKER_SHOWS.some(pattern => pattern.test(rest));
+}
 const workerShownItems = ticket => (Array.isArray(ticket.acceptance) ? ticket.acceptance : []).flatMap((item, i) => typeof item === 'string' && restsOnWorker(ticket, item) ? [i + 1] : []);
 const shown = item => { const letters = [...plain(item)]; return letters.length > 120 ? `${letters.slice(0, 120).join('')}...` : letters.join(''); };
 // The sentences of the goal that match, so that the hint quotes the one it means.
 const workerShownGoal = ticket => (typeof ticket.goal === 'string' ? ticket.goal.split(/(?<=[.?!])\s+/) : []).filter(sentence => restsOnWorker(ticket, sentence));
 function workerItem(ticket, number) {
-  const item = ticket.acceptance[number - 1], name = keptThere(ticket, item), said = `acceptance item ${number} ("${shown(item)}")`;
+  const item = ticket.acceptance[number - 1], { name } = keptThere(ticket, item), said = `acceptance item ${number} ("${shown(item)}")`;
   return name ? { ticket: ticket.id, text: `${said} asks for something in the worker's ${name}: the checker and the reviewers never receive what the worker writes there, so the item ends unproven and the ticket is not committed: ask for it in a file of the ticket's paths, or as a verification command of the ticket, or drop it` }
     : { ticket: ticket.id, text: `${said} rests on the worker's own runs or report: the checker proves an item by a command it ran or by file and line of the product, and neither it nor a reviewer receives the worker's report, so nothing downstream can show it and the item would hold the ticket as unproven or fail its review: write it as a verification command of the ticket whose exit shows it, or drop it`, hint: true };
 }
@@ -192,7 +219,7 @@ const RULES = {
   'read-first-missing': { modes: ['off', 'hint'], fallback: () => 'hint', when: tickets => tickets.some(ticket => reads(ticket).length), applies: (tickets, config, productRoot) => typeof productRoot === 'string' && isAbsolute(productRoot), find: readFirstMissing },
   'read-first-large': { modes: ['off', 'hint'], fallback: () => 'hint', when: tickets => tickets.some(ticket => reads(ticket).length), applies: (tickets, config, productRoot) => typeof productRoot === 'string' && isAbsolute(productRoot), find: readFirstLarge },
   'no-other-file': { modes: ['off', 'hint'], fallback: () => 'hint', when: tickets => tickets.some(ticket => nothingElseItems(ticket).length), applies: () => true, find: noOtherFile },
-  'worker-report': { modes: MODES, fallback: () => 'refuse', when: tickets => tickets.some(ticket => workerShownItems(ticket).length || workerShownGoal(ticket).length), applies: () => true, find: workerReport },
+  'worker-report': { modes: MODES, fallback: () => 'hint', when: tickets => tickets.some(ticket => workerShownItems(ticket).length || workerShownGoal(ticket).length), applies: () => true, find: workerReport },
   'undeclared-delete': { modes: ['off', 'hint'], fallback: () => 'hint', when: tickets => tickets.some(ticket => undeclaredGone(ticket).length), applies: (tickets, config, productRoot) => typeof productRoot === 'string' && isAbsolute(productRoot), find: undeclaredDelete },
   'resumed-red': { modes: ['off', 'hint'], fallback: () => 'hint', when: tickets => tickets.some(ticket => ticket.resume !== undefined), applies: (tickets, config, productRoot, instance) => typeof instance === 'string', find: resumedRed },
   'resumed-together': { modes: MODES, fallback: () => 'refuse', when: tickets => tickets.filter(ticket => ticket.resume !== undefined).length > 1, applies: (tickets, config, productRoot, instance) => typeof instance === 'string', find: resumedTogether },
@@ -232,7 +259,8 @@ export function loadPlanChecks(instance) {
 // Each rule's mode, whether it applied to these tickets and what it found: `{ <rule>: { mode, applied, findings: [{ ticket, text, hint? }] } }`.
 // `productRoot`: the product's work tree, `instance`: the team's folder, when known; a rule that reads one does not apply without it.
 // `commands`: the batch's verification commands, which a ticket that names none of its own runs.
-export function runPlanChecks(tickets, config, productRoot, instance, commands) {
+export function runPlanChecks(drafted, config, productRoot, instance, commands) {
+  const tickets = typeof instance === 'string' && typeof productRoot === 'string' && isAbsolute(productRoot) ? withPackageCommands({ instance, productRoot, tickets: drafted }) : drafted;
   return Object.fromEntries(Object.entries(RULES).filter(([, rule]) => !rule.when || rule.when(tickets, instance, commands)).map(([name, rule]) => {
     const mode = config.rules?.[name] ?? rule.fallback(config), applied = mode !== 'off' && rule.applies(tickets, config, productRoot, instance);
     return [name, { mode, applied, findings: applied ? rule.find(tickets, config, productRoot, instance, commands) : [] }];

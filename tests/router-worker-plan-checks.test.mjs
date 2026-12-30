@@ -393,7 +393,7 @@ test('worker-report hints at an acceptance item only the worker could show, by t
     { id: 'T-02', goal: 'g', acceptance: [REPEATED, 'src/b.js sorts.'], paths: ['src/b.js'] },
     { id: 'T-03', goal: 'src/c.js holds the sorter.', acceptance: ['src/c.js exists.'], paths: ['src/c.js'] }];
   const checks = runPlanChecks(tickets, { schemaVersion: 1 });
-  assert.deepEqual(checks['worker-report'], { mode: 'refuse', applied: true, findings: [
+  assert.deepEqual(checks['worker-report'], { mode: 'hint', applied: true, findings: [
     { ticket: 'T-01', text: WORKER_SHOWS(2, `${CONTROL.slice(0, 120)}...`), hint: true }, { ticket: 'T-02', text: WORKER_SHOWS(1, REPEATED), hint: true }] });
   assert.deepEqual([refusedLines(checks), hintLines(checks).length], [[], 2]);
   assert.equal(Object.hasOwn(runPlanChecks(tickets.slice(2), { schemaVersion: 1 }), 'worker-report'), false, 'a batch without such an item seals the record it sealed before the rule existed');
@@ -439,28 +439,34 @@ const NEVER_RECEIVED = (item, name = 'notes') => `acceptance item 1 ("${item}") 
 for (const [item, name] of [
   ["The cause of the failure is recorded in the worker's notes."],
   ['Each skipped file is noted in the worker\u2019s notes, with the reason.'],
-  ["The order chosen, explained in the worker's notes and kept short."],
+  ["The order chosen is briefly explained in the worker's notes and kept short."],
+  ["The cause must be recorded in the worker's notes."],
+  ["The pass/fail result is recorded in the worker's notes."],
+  ["The app lists the orders and the cause is recorded in the worker's notes."],
+  ["The list of failures is recorded in the worker's report", 'report'],
   ["The reason is stated in the worker's hand-back.", 'hand-back'],
   ["The skipped files are listed in the worker's final report.", 'final report'],
   ["The choice is explained in the worker's summary", 'summary'],
-]) test(`worker-report refuses: ${item}`, () => {
-  const checks = runPlanChecks([{ id: 'T-01', goal: 'g', acceptance: [item], paths: ['src/a.js'] }], { schemaVersion: 1 });
-  assert.deepEqual(checks['worker-report'], { mode: 'refuse', applied: true, findings: [{ ticket: 'T-01', text: NEVER_RECEIVED(item, name) }] });
-  assert.equal(refusedLines(checks).length, 1); assert.deepEqual(hintLines(checks), []);
+]) test(`worker-report hints by default, and refuses when the team set it: ${item}`, () => {
+  const checksOf = rules => runPlanChecks([{ id: 'T-01', goal: 'g', acceptance: [item], paths: ['src/a.js'] }], { schemaVersion: 1, rules }), hinted = checksOf({}), refused = checksOf({ 'worker-report': 'refuse' });
+  assert.deepEqual(hinted['worker-report'], { mode: 'hint', applied: true, findings: [{ ticket: 'T-01', text: NEVER_RECEIVED(item, name) }] });
+  assert.deepEqual([hintLines(hinted).length, refusedLines(hinted).length, hintLines(refused).length, refusedLines(refused).length], [1, 0, 0, 1]);
 });
 
 test('worker-report never refuses the goal, and is silent when the item names a path of the ticket', () => {
   const asked = "The cause is recorded in the worker's notes.";
-  assert.deepEqual(goalReport(asked), { mode: 'refuse', applied: true, findings: [{ ticket: 'T-01', text: GOAL_SHOWS(asked), hint: true }] });
+  assert.deepEqual(goalReport(asked, { rules: { 'worker-report': 'refuse' } }), { mode: 'refuse', applied: true, findings: [{ ticket: 'T-01', text: GOAL_SHOWS(asked), hint: true }] });
   const at = (item, paths) => runPlanChecks([{ id: 'T-01', goal: 'g', acceptance: [item], paths }], { schemaVersion: 1 })['worker-report'];
   assert.equal(at("The cause is recorded in the worker's notes in docs/causes.md.", ['docs/**']), undefined);
   assert.equal(at("The cause is recorded in the worker's notes, CAUSES.md.", ['CAUSES.md']), undefined, 'a file at the root of the product');
+  assert.equal(at("The cause is recorded in the worker's summary and in docs/causes.", ['docs/**']), undefined, 'a path under a folder of the ticket');
+  assert.equal(at("The cause is recorded in the worker's summary and in the folder notes/.", ['src/a.js']), undefined, 'a folder');
 });
 const GOAL_SHOWS = sentence => `the goal ("${sentence}") rests on the worker's own runs or report: neither the checker nor a reviewer receives the worker's report, so nothing downstream can show it: write it as a verification command of the ticket whose exit shows it, or drop it`;
 const goalReport = (goal, config = {}) => runPlanChecks([{ id: 'T-01', goal, acceptance: ['src/a.js sorts.'], paths: ['src/a.js'] }], { schemaVersion: 1, ...config })['worker-report'];
 test('worker-report hints at a sentence of the goal that rests on the runs or the report of the worker, and quotes that sentence', () => {
   for (const sentence of ['The worker runs the test five times and each run passes.', 'The worker reports the result.', "The worker's summary lists the files it read."])
-    assert.deepEqual(goalReport(`Sort the list in src/a.js. ${sentence} Keep the order stable.`), { mode: 'refuse', applied: true, findings: [{ ticket: 'T-01', text: GOAL_SHOWS(sentence), hint: true }] });
+    assert.deepEqual(goalReport(`Sort the list in src/a.js. ${sentence} Keep the order stable.`), { mode: 'hint', applied: true, findings: [{ ticket: 'T-01', text: GOAL_SHOWS(sentence), hint: true }] });
   assert.deepEqual(goalReport('The worker reports the result.', { rules: { 'worker-report': 'off' } }), { mode: 'off', applied: false, findings: [] });
 });
 for (const goal of [
@@ -549,11 +555,25 @@ for (const item of [
   "The app lists the orders recorded in the worker's notes.",
   "The total is recorded in the worker's notes column.",
   "The cause is not recorded in the worker's notes.",
+  "The cause is not recorded in the worker's summary.",
+  "No passwords may be recorded in the worker's notes",
+  "Passwords aren't recorded in the worker's notes",
+  "Passwords must never be listed in the worker's report.",
+  "The import runs without a password being recorded in the worker's report.",
+  "The app filters shifts by hours recorded in the worker's notes",
+  "The app filters shifts by hours that are recorded in the worker's notes.",
+  "The page shows the hours recorded in the worker's report.",
 ]) test(`worker-report leaves alone: ${item}`, () => assert.equal(workerReport([item]), undefined));
+
+test('worker-report still hints at another sentence of an item whose first sentence it leaves alone', () => {
+  const item = "The cause is not recorded in the worker's summary. The worker reports the result.";
+  assert.deepEqual(workerReport([item]).findings, [{ ticket: 'T-01', text: WORKER_SHOWS(1, item), hint: true }]);
+});
 
 test('worker-report costs no more than the length of a long item', () => {
   const started = Date.now();
   assert.equal(workerReport(['the worker negative control pass '.repeat(6000)]), undefined);
+  assert.equal(workerReport([`${'the page shows that are clearly '.repeat(6000)}recorded in the worker's notes`]), undefined);
   assert.ok(Date.now() - started < 2000, `took ${Date.now() - started} ms`);
 });
 
@@ -564,23 +584,24 @@ test('CLI: before --receipt and plan-check print the worker-report hint', async 
   const run = (...argv) => spawnSync(process.execPath, [join(f.kit, 'scripts/rw-batch.mjs'), ...argv, '--instance', f.root], { ...AS_SESSION, encoding: 'utf8' });
   const hinted = run('plan-check', file);
   assert.equal(hinted.status, 0, hinted.stderr);
-  assert.deepEqual(JSON.parse(hinted.stdout).planChecks['worker-report'], { mode: 'refuse', applied: true, findings: [{ ticket: 'T-01', text: WORKER_SHOWS(1, REPEATED), hint: true }] });
+  assert.deepEqual(JSON.parse(hinted.stdout).planChecks['worker-report'], { mode: 'hint', applied: true, findings: [{ ticket: 'T-01', text: WORKER_SHOWS(1, REPEATED), hint: true }] });
   const opening = run('before', file, '--receipt');
   assert.equal(opening.status, 0, opening.stdout + opening.stderr);
   assert.deepEqual(JSON.parse(opening.stdout).planHints, [line]);
 });
 
-test('before refuses an acceptance item kept in the notes of the worker, and a team can turn the rule to hint or off', async t => {
-  const f = live(t), item = "The cause is recorded in the worker's notes.", batch = () => batchOf(ticket('T-01', ['src/a.js'], { acceptance: [item] }));
-  const refused = refusal(await f.before(batch()));
+test('CLI: before hints at an acceptance item kept in the notes of the worker, and refuses it with exit 2 when the team set refuse', async t => {
+  const f = live(t), item = "The cause is recorded in the worker's notes.", batch = batchOf(ticket('T-01', ['src/a.js'], { acceptance: [item] })), file = join(f.base, 'batch.json');
+  writeFileSync(file, JSON.stringify(batch)); configure(f, { rules: { 'worker-report': 'refuse' } });
+  const run = spawnSync(process.execPath, [join(f.kit, 'scripts/rw-batch.mjs'), 'before', file, '--instance', f.root], { ...AS_SESSION, encoding: 'utf8' });
+  assert.equal(run.status, 2, run.stdout + run.stderr);
+  const [refused] = JSON.parse(run.stderr).errors;
   assert.equal(refused.code, 'PLAN_CHECK_REFUSED'); assert.ok(refused.reason.includes(`worker-report T-01: ${NEVER_RECEIVED(item)}`), refused.reason);
   assert.equal(existsSync(join(f.root, BATCH_FILE)), false);
-  const rules = mode => runPlanChecks(batch().tickets, { schemaVersion: 1, rules: { 'worker-report': mode } });
-  assert.deepEqual(rules('off')['worker-report'], { mode: 'off', applied: false, findings: [] });
-  assert.equal(hintLines(rules('hint')).length, 1); assert.deepEqual(refusedLines(rules('hint')), []);
-  configure(f, { rules: { 'worker-report': 'hint' } });
-  await opened(f, batch());
-  assert.deepEqual(sealed(f).planChecks['worker-report'].findings, [{ ticket: 'T-01', text: NEVER_RECEIVED(item) }]);
+  assert.deepEqual(runPlanChecks(batch.tickets, { schemaVersion: 1, rules: { 'worker-report': 'off' } })['worker-report'], { mode: 'off', applied: false, findings: [] });
+  rmSync(join(f.root, 'profiles/plan-checks.json'));
+  await opened(f, batch);
+  assert.deepEqual(sealed(f).planChecks['worker-report'], { mode: 'hint', applied: true, findings: [{ ticket: 'T-01', text: NEVER_RECEIVED(item) }] });
 });
 
 // Tickets of the archived run-1, one per entry, each resumed from its patch; `commands` is what the batch runs by default.
