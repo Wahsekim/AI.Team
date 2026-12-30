@@ -214,6 +214,14 @@ function unmeteredUpkeep({ instance, folder, names, id, draft }) {
 }
 const refused = error => ({ errors: [{ code: 'BATCH_REFUSED', field: 'batch', reason: error instanceof Refusal || error instanceof SettlementRefusal ? error.message : `Settlement failed: ${error?.code ?? 'the return, the meter or a transcript could not be read'}` }] });
 
+// The run of a closed batch, for `settle` and for the evidence `close` shows, so that both read one session alike.
+export function engineRunSettled({ batch, after, result, meter, rules }) {
+  // What the run left, named for the settlement: the commit it started from and every path it changed.
+  const changedPaths = [...new Set([...after.tickets.flatMap(ticket => ticket.changedPaths), ...after.left])].sort();
+  return settleEngineRun({ launch: { digest: batch.digest, productHead: batch.productHead, args: batch.args, runRecord: batch.runRecord },
+    close: { digest: after.digest, account: after.account, productHead: batch.productHead, changedPaths }, result, meter, rules });
+}
+
 export function settleBatch({ teamRoot, instanceRoot, meter, rules, runId }) {
   try {
     const instance = instanceRootOf(teamRoot, instanceRoot), { names, folder } = recordsOf(instance, runId), at = name => join(folder, names[name]);
@@ -228,10 +236,7 @@ export function settleBatch({ teamRoot, instanceRoot, meter, rules, runId }) {
     const boundary = folder === instance ? readBoundary(instance) : null;
     need(!(boundary && stateOf(boundary) === 'review' && !boundary.periodic), 'A batch of this team is in review; it is settled once its review is over: rw-batch.mjs resolve --instance <instance-root>');
     need(batch.runRecord.items.every(item => Number.isSafeInteger(item.authorizedTokens)), 'The batch record carries no ticket authorizations');
-    // What the run left, named for the settlement: the commit it started from and every path it changed.
-    const changedPaths = [...new Set([...after.tickets.flatMap(ticket => ticket.changedPaths), ...after.left])].sort();
-    const settled = settleEngineRun({ launch: { digest: batch.digest, productHead: batch.productHead, args: batch.args, runRecord: batch.runRecord },
-      close: { digest: after.digest, account: after.account, productHead: batch.productHead, changedPaths }, result, meter, rules });
+    const settled = engineRunSettled({ batch, after, result, meter, rules });
     const tickets = settled.ticketRecords.map(({ settlement }) => ({ ticket: settlement.ticketId, authorizedTokens: settlement.authorizedTokens, spentTokens: settlement.spentTokens, remainingTokens: settlement.remainingTokens, budgetGate: settlement.budgetGate }));
     // Reported for the owner, who decides: tickets over, or above 80% of, their authorization.
     // A call that did not finish (an API error, a host that slept) spent what the failure cost, not what its ticket needs.

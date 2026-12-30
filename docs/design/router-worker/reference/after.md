@@ -307,7 +307,7 @@ reads as before in `after`, the measures, the signals and `status`.
 
 ```text
 node kit/scripts/rw-batch.mjs close RESULT.json --instance . --observer "<who>" --coverage <attended|partial|unknown>
-     [--q3 "<event>" ...] [--q4 "<event>" ...] [--notes "<text>"] [--pass-amber] [--past <step>:<digest8> ...]
+     [--q3 "<event>" ...] [--q4 "<event>" ...] [--notes "<text>"] [--session <session-dir>] [--pass-amber] [--past <step>:<digest8> ...]
 ```
 
 `close` runs `after`, `attest`, `reconcile-run.mjs` and one `review-brief` for
@@ -341,6 +341,24 @@ not.
 | `brief-R`: `verification-failed` | deal with the cause and brief again by hand, or go on with the brief as it stands with `--past`. After a verdict that accepts the report no other brief of R is made; after a refused report or a no-answer `close` makes the next one. If no later brief of the batch ran every command well, `resolve` refuses when the tree holds only what would be committed and no ticket is held: then only `abort` is left |
 | `brief-R`: `refused`, `not-obtained` (an external answer) | `close` again; when the summary says the lifecycle entry was not written, run the command it gives first |
 | `brief-R` fails: the brief file is gone or is not the one sealed | no prompt is printed, and the summary names each other prompt that waits. Record the attempt with `review --no-answer`, then `close` again makes the next brief. When a command had failed at the lost brief, `review-brief` makes it again and spends no attempt |
+
+**`--session`** is optional and takes the folder `finish` takes. It is read only
+while `after` stops with a `GUARDIAN_ATTENTION` whose `budgetGateUnverified` is
+`resumed-run`. `close` then runs `measure-spawn.mjs`, matches the agents as
+`settle` does, and shows one line: the output of the whole run, the stop line,
+whether it was reached, and how many calls started after that. The Guardian's
+call is not counted, since it consults no gate. When the output of an agent is
+not known whole, as for one that was cut or refused, the figures are lower
+bounds and the line names the agent. The figures are evidence: they pass no
+stop and make none, and the `--past` value stays the same. A value printed
+before there were figures still passes the stop, and the summary then shows the
+figures beside it. Each reading is one sealed line in
+`reviews/gate-evidence.jsonl` (`stage: "gate-evidence"`, `runId`, `afterDigest`,
+`finding`, `gate`, `at`). A later `close` with `--session` reads the transcripts
+again and shows nothing from that file; a reading equal to one on record is not
+written twice. When the session cannot be read or is not that of the
+run, the line gives the reason, nothing is recorded and the stop is as without
+the flag.
 
 At the end it exits 2 for each verdict that needs you, with
 `before resolve, decide on review-R` and the reason:

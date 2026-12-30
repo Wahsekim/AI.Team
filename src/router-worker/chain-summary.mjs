@@ -73,6 +73,7 @@ const REASONS = {
   unchecked: ({ id, notChecked }) => [`${id} AMBER with ${notChecked?.length ? `rule(s) not checked: ${notChecked.join(', ')}` : 'no text of its concern on record: read the report'}. --pass-amber does not pass it`],
   held: ({ ticket, reason, waitsOn, owners, escalations, patch }) => [`held ${ticket} (${reason}${waitsOn ? ` on ${waitsOn.map(id => owners[id] ? `${id} (${owners[id]}, no commit of its own)` : id).join(', ')}` : ''}${escalations.length ? `; escalated as ${escalations.join(', ')}` : ''}): ${patch}`],
   commits: () => [],
+  gate: line => [line],
 };
 export const reasons = stop => Object.entries(stop.show)
   .flatMap(([name, list]) => (list ?? []).flatMap(REASONS[name] ?? (entry => [`${name}: ${JSON.stringify(entry)}`]))).map(line => `  ${clip(line, 280)}`);
