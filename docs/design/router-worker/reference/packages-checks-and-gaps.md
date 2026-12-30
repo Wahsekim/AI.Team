@@ -148,9 +148,17 @@ and the team's profiles, and the checks for blocked tickets ("What `plan-check` 
   hint too, quoted. The checker proves an item by a command it ran or by file and
   line of the product. Neither it nor a reviewer receives the worker's report, so
   the item would hold the ticket as unproven or fail its review: write it as a
-  verification command of the ticket, or drop it. The rule reads prose, so it
-  is a hint only: a product with a worker of its own may get a hint that does
-  not apply. It is in the record only when a ticket has such an item or sentence.
+  verification command of the ticket, or drop it. The rule reads prose, so these
+  findings are hints only: a product with a worker of its own may get a hint
+  that does not apply. One form refuses by default: an acceptance item that asks
+  for something "recorded", "stated", "noted", "listed" or "explained" "in the
+  worker's" notes, report, summary or hand-back. The checker and the reviewers
+  never receive what the worker writes there, so the item ends unproven and the
+  ticket is not committed. Ask for it in a file of the ticket's paths, or as a
+  verification command, or drop it. This form gives no finding when the text
+  names a path, or when it says that the product shows, displays, lists,
+  prints, renders or exports those notes. In the goal it is a hint. The rule is in the record only
+  when a ticket has such an item or sentence.
 - `undeclared-delete`: a sentence of the goal or the acceptance that says a
   file is deleted, removed, renamed or moved, when no `deletes` or `moves` entry
   of the ticket names it. A worker cannot delete or move a file. It can only
@@ -175,6 +183,19 @@ and the team's profiles, and the checks for blocked tickets ("What `plan-check` 
   does not say which test was red. A patch at another place names no run and
   gets no hint. The rule is in the record only when a ticket has `resume`. It
   only ever hints.
+- `resumed-together`: two resumed tickets of one batch hold unfinished work and
+  run the same verification command (the ticket's `verificationCommands`, or the
+  batch's when it has none). It refuses by default. Every patch is in the work
+  tree from the start of the batch, so the unfinished work of one can fail the
+  check of the other in any order. The finding names both tickets and the shared
+  commands. Put the tickets in separate batches, or give them commands that do
+  not load each other's paths. Work is unfinished when the `after.json` of the
+  run in the patch's path gives the ticket any status but `passed`, or gives
+  `passed` and the kit's verification of the batch failed
+  (`VERIFICATION_FAILED`). When the two share no command the finding is a hint,
+  since different commands can still build the same tree. A patch at another
+  place names no run and is not caught, and neither is one whose run has no
+  intact `after.json`. The rule is in the record only when two tickets have `resume`.
 - `slow-command`: a verification command of a ticket whose last recorded run by
   the checker took 300 s or more, half of the 600 s a worker's call may last, or
   did not end in the worker's call. The hint names the command, the seconds and
@@ -205,14 +226,14 @@ and the team's profiles, and the checks for blocked tickets ("What `plan-check` 
 The team's `profiles/plan-checks.json`, optional:
 `{"schemaVersion": 1, "suiteWide": {"paths": [...], "words": [...]}, "rules":
 {"suite-order": "refuse", "unnamed-reference": "hint"}}`. A mode is `off`,
-`hint` or `refuse`; `unnamed-reference`, `read-first-missing`, `read-first-large`, `no-other-file`, `worker-report`,
+`hint` or `refuse`; `unnamed-reference`, `read-first-missing`, `read-first-large`, `no-other-file`,
 `undeclared-delete`, `resumed-red` and `slow-command` take `off` or `hint`. Without the file or the key, `suite-order` is `hint` when `suiteWide`
-is given and `off` otherwise, and the others are `hint`. A file that is not valid JSON or
+is given and `off` otherwise, `worker-report` and `resumed-together` are `refuse`, and the others are `hint`. A file that is not valid JSON or
 not this shape refuses the batch (`BATCH_REFUSED`), naming the file and the fix.
 
 A finding of a rule in `refuse` mode refuses the batch with
-`PLAN_CHECK_REFUSED`; a hint never refuses. The record keeps `planChecks:
-{<rule>: {mode, applied, findings: [{ticket, text}]}}`; `applied` is false
+`PLAN_CHECK_REFUSED`; a hint never refuses. A finding with `hint: true` stays a hint in every mode. The record keeps `planChecks:
+{<rule>: {mode, applied, findings: [{ticket, text, hint?}]}}`; `applied` is false
 when the mode is `off`, the rule found no ticket to judge, or `read-first-missing`, `read-first-large` or `undeclared-delete` has no product root. `kit-measures.mjs` counts,
 per rule, over the batches whose record holds it, the batches where it applied, those with a finding and the findings:
 the evidence for moving a rule from `hint` to `refuse`.

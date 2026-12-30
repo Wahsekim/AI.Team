@@ -32,14 +32,22 @@ function suiteOrder(tickets, config) {
   });
 }
 
-// The run a resumed patch was saved from, when the archive says it ended red; a patch at another place names no run.
+// What the archive says of the run a resumed patch was saved from; a patch at another place names no run.
 const SAVED = /^(?:left|reviews\/held)\/([^/]+)\/([^/]+)\.patch$/;
-function redRun(instance, { resume }) {
+function savedRun(instance, { resume }) {
   const [, runId, id] = (typeof resume === 'string' && SAVED.exec(resume)) || [];
   if (!RUN_ID.test(runId ?? '') || !TICKET_ID.test(id)) return null;
   const after = readJSON(join(instance, ARCHIVE, runId, 'after.json')), entry = intact(after, 'batch-closed') && after.runId === runId && Array.isArray(after.tickets) ? after.tickets.find(ticket => ticket?.id === id) : null;
-  if (entry?.verificationStatus === 'failed') return `its check failed in batch ${runId}`;
-  return entry?.status === 'passed' && Array.isArray(after.findings) && after.findings.some(finding => finding?.code === 'VERIFICATION_FAILED') ? `the kit's verification of batch ${runId} failed with it` : null;
+  return entry ? { runId, entry, unverified: Array.isArray(after.findings) && after.findings.some(finding => finding?.code === 'VERIFICATION_FAILED') } : null;
+}
+function redRun(instance, ticket) {
+  const run = savedRun(instance, ticket);
+  if (run?.entry.verificationStatus === 'failed') return `its check failed in batch ${run.runId}`;
+  return run?.entry.status === 'passed' && run.unverified ? `the kit's verification of batch ${run.runId} failed with it` : null;
+}
+function unfinishedRun(instance, ticket) {
+  const run = savedRun(instance, ticket);
+  return redRun(instance, ticket) ?? (run && run.entry.status !== 'passed' ? `it did not pass in batch ${run.runId}` : null);
 }
 const neededBy = (tickets, i) => tickets.slice(0, i).reduceRight((held, earlier) => (tickets.some(ticket => held.has(lower(ticket.id)) && (ticket.dependsOn ?? []).some(id => lower(id) === lower(earlier.id))) ? new Set([...held, lower(earlier.id)]) : held), new Set([lower(tickets[i].id)]));
 function resumedRed(tickets, config, productRoot, instance) {
@@ -49,6 +57,18 @@ function resumedRed(tickets, config, productRoot, instance) {
     const needed = neededBy(tickets, i), before = tickets.slice(0, i).filter((earlier, n) => !red[n] && !needed.has(lower(earlier.id))).map(earlier => earlier.id);
     return before.length ? [{ ticket: ticket.id, text: `resumes ${plain(ticket.resume)}, and ${red[i]}: its patch is in the work tree from the start of the batch, so a test it leaves red can fail the tickets placed before it; place it before ${before.join(', ')}` }] : [];
   });
+}
+
+const listOfText = value => (Array.isArray(value) ? value.filter(item => typeof item === 'string') : []);
+// A finding with `hint` stays a hint in refuse mode.
+function resumedTogether(tickets, config, productRoot, instance, commands) {
+  const held = tickets.map(ticket => ({ ticket, why: unfinishedRun(instance, ticket), runs: listOfText(ticket.verificationCommands ?? commands) })).filter(({ why }) => why);
+  return held.flatMap((one, i) => held.slice(i + 1).map(other => {
+    const shared = one.runs.filter(command => other.runs.includes(command)).map(plain);
+    const pair = `resumes ${plain(one.ticket.resume)} (${one.why}), ${other.ticket.id} resumes ${plain(other.ticket.resume)} (${other.why})`, tree = 'every patch is in the work tree from the start of the batch, so the unfinished work of one can fail the check of the other';
+    return shared.length ? { ticket: one.ticket.id, text: `${pair}, and both run ${shared.join(', ')}: ${tree} in any order: put them in separate batches, or give them verification commands that do not load each other's paths` }
+      : { ticket: one.ticket.id, text: `${pair}, and they share no verification command: ${tree} when its command still loads the other's paths: put them in separate batches if it does`, hint: true };
+  }));
 }
 
 const VAGUE = /\b(here|this folder|a later ticket|later batch|a follow-up)\b/i;
@@ -104,29 +124,40 @@ const PROOF = '(?:(?:tests?|suites?)(?: (?:suites?|commands?|files?))?|controls?
 const THE = '(?:the |its |their |each |every |this |that |both )?', WITHIN = '(?:(?![.;]\\s)[^]){0,100}?';
 const ELSEWHERE = '(?! (?:back )?to (?!the (?:PM|checker|reviewer|owner)\\b))';
 // The hand-back of the worker under its other names: a product may print a summary of its own, so one counts only as the subject of what it says or as the last words of a clause.
-const HAND_BACK = '(?:(?:final|closing|written) )?(?:report|summary|hand-?back)', SAYS = '(?:(?:must|should|will|also) ){0,2}(?:lists?|names?|states?|says?|gives?|explains?|describes?|mentions?|contains?|includes?)\\b';
+const REPORT = '(?:(?:final|closing|written) )?(?:report|summary|hand-?back)', HAND_BACK = `(?:${REPORT}|(?:(?:final|closing|written) )?notes?)`, SAYS = '(?:(?:must|should|will|also) ){0,2}(?:lists?|names?|states?|says?|gives?|explains?|describes?|mentions?|contains?|includes?)\\b';
 const WORKER_SHOWS = [
   `\\b(?:${PROOF}|negative control\\b${WITHIN}),? ?\\(?(?:is |are |was |were |be )?(?:re-?)?run (?:\\w+ ){0,3}by the worker\\b`,
   `\\b(?:${PROOF}|${OUTCOME}),? ?\\(?(?:is |are |was |were |be |as )?reported by the worker\\b${ELSEWHERE}`,
   `\\bthe worker (?:(?:must|should|will|has) )?report(?:s|ed)? (?:that )?${THE}(?:${OUTCOME}|(?:\\w+ )?${PROOF})\\b${ELSEWHERE}`,
   `\\bthe worker['\u2019]s report\\b`,
-  `\\bthe worker['\u2019]s ${HAND_BACK}(?: ${SAYS}|[.;,]?$)`,
+  `\\bthe worker['\u2019]s (?:${HAND_BACK} ${SAYS}|${REPORT}[.;,]?$)`,
   `\\b${HAND_BACK} (?:of|from|by) the worker ${SAYS}`,
   `\\bthe worker ${SAYS}${WITHIN}\\bin (?:its ${HAND_BACK}|the hand-?back)\\b`,
   `\\bthe hand-?back ${SAYS}`,
   `\\bpass(?:es|ed)?\\b${WITHIN}\\b(?:runs of the worker|the worker['\u2019]s (?:\\w+ ){0,2}runs)\\b`,
   `\\bthe worker\\b${WITHIN}\\b(?:re-?)?(?:runs?|ran) ${THE}(?:\\w+ )?${PROOF}\\b`,
 ].map(source => new RegExp(source, 'i'));
-const workerShownItems = ticket => (Array.isArray(ticket.acceptance) ? ticket.acceptance : []).flatMap((item, i) => typeof item === 'string' && WORKER_SHOWS.some(pattern => pattern.test(item)) ? [i + 1] : []);
+// Something kept in the hand-back alone. No finding when the text names a path, where it can be read, or when the product shows the notes of a worker of its own.
+const KEPT_THERE = new RegExp(`(?<!\\b(?:not|never) (?:be )?)\\b(?:recorded|stated|noted|listed|explained) in the worker['\u2019]s (${HAND_BACK})(?=[.;:,)]|\\s*$| (?:and|or|with|for|as|before|after|when|if)\\b)`, 'i');
+const DISPLAYS = /\b(?:shows?|displays?|lists?|prints?|renders?|exports?)\b/i;
+function keptThere(ticket, text) {
+  const found = KEPT_THERE.exec(text);
+  return found && !PATH.test(text) && !listOfText(ticket.paths).some(path => text.includes(path)) && !DISPLAYS.test(text.slice(0, found.index).split(/[.;]\s/).at(-1)) ? found[1] : null;
+}
+const restsOnWorker = (ticket, text) => keptThere(ticket, text) !== null || WORKER_SHOWS.some(pattern => pattern.test(text));
+const workerShownItems = ticket => (Array.isArray(ticket.acceptance) ? ticket.acceptance : []).flatMap((item, i) => typeof item === 'string' && restsOnWorker(ticket, item) ? [i + 1] : []);
 const shown = item => { const letters = [...plain(item)]; return letters.length > 120 ? `${letters.slice(0, 120).join('')}...` : letters.join(''); };
 // The sentences of the goal that match, so that the hint quotes the one it means.
-const workerShownGoal = ticket => (typeof ticket.goal === 'string' ? ticket.goal.split(/(?<=[.?!])\s+/) : []).filter(sentence => WORKER_SHOWS.some(pattern => pattern.test(sentence)));
+const workerShownGoal = ticket => (typeof ticket.goal === 'string' ? ticket.goal.split(/(?<=[.?!])\s+/) : []).filter(sentence => restsOnWorker(ticket, sentence));
+function workerItem(ticket, number) {
+  const item = ticket.acceptance[number - 1], name = keptThere(ticket, item), said = `acceptance item ${number} ("${shown(item)}")`;
+  return name ? { ticket: ticket.id, text: `${said} asks for something in the worker's ${name}: the checker and the reviewers never receive what the worker writes there, so the item ends unproven and the ticket is not committed: ask for it in a file of the ticket's paths, or as a verification command of the ticket, or drop it` }
+    : { ticket: ticket.id, text: `${said} rests on the worker's own runs or report: the checker proves an item by a command it ran or by file and line of the product, and neither it nor a reviewer receives the worker's report, so nothing downstream can show it and the item would hold the ticket as unproven or fail its review: write it as a verification command of the ticket whose exit shows it, or drop it`, hint: true };
+}
 const workerReport = tickets => tickets.flatMap(ticket => [...workerShownGoal(ticket).map(sentence => ({ ticket: ticket.id,
-  text: `the goal ("${shown(sentence)}") rests on the worker's own runs or report: neither the checker nor a reviewer receives the worker's report, so nothing downstream can show it: write it as a verification command of the ticket whose exit shows it, or drop it` })), ...workerShownItems(ticket).map(number => ({ ticket: ticket.id,
-  text: `acceptance item ${number} ("${shown(ticket.acceptance[number - 1])}") rests on the worker's own runs or report: the checker proves an item by a command it ran or by file and line of the product, and neither it nor a reviewer receives the worker's report, so nothing downstream can show it and the item would hold the ticket as unproven or fail its review: write it as a verification command of the ticket whose exit shows it, or drop it` }))]);
+  text: `the goal ("${shown(sentence)}") rests on the worker's own runs or report: neither the checker nor a reviewer receives the worker's report, so nothing downstream can show it: write it as a verification command of the ticket whose exit shows it, or drop it`, hint: true })), ...workerShownItems(ticket).map(number => workerItem(ticket, number))]);
 
 // A path the ticket's text deletes or moves and no field declares: only a declared one runs as a Git command, and a worker cannot delete a file.
-const listOfText = value => (Array.isArray(value) ? value.filter(item => typeof item === 'string') : []);
 // before refuses a goal or a clause over 4000 characters and a brief over 20000, so longer ones are not read: the patterns cost more than the length.
 const FIELD_MAX = 4000, PROSE_MAX = 20000;
 function undeclaredGone(ticket) {
@@ -161,9 +192,10 @@ const RULES = {
   'read-first-missing': { modes: ['off', 'hint'], fallback: () => 'hint', when: tickets => tickets.some(ticket => reads(ticket).length), applies: (tickets, config, productRoot) => typeof productRoot === 'string' && isAbsolute(productRoot), find: readFirstMissing },
   'read-first-large': { modes: ['off', 'hint'], fallback: () => 'hint', when: tickets => tickets.some(ticket => reads(ticket).length), applies: (tickets, config, productRoot) => typeof productRoot === 'string' && isAbsolute(productRoot), find: readFirstLarge },
   'no-other-file': { modes: ['off', 'hint'], fallback: () => 'hint', when: tickets => tickets.some(ticket => nothingElseItems(ticket).length), applies: () => true, find: noOtherFile },
-  'worker-report': { modes: ['off', 'hint'], fallback: () => 'hint', when: tickets => tickets.some(ticket => workerShownItems(ticket).length || workerShownGoal(ticket).length), applies: () => true, find: workerReport },
+  'worker-report': { modes: MODES, fallback: () => 'refuse', when: tickets => tickets.some(ticket => workerShownItems(ticket).length || workerShownGoal(ticket).length), applies: () => true, find: workerReport },
   'undeclared-delete': { modes: ['off', 'hint'], fallback: () => 'hint', when: tickets => tickets.some(ticket => undeclaredGone(ticket).length), applies: (tickets, config, productRoot) => typeof productRoot === 'string' && isAbsolute(productRoot), find: undeclaredDelete },
   'resumed-red': { modes: ['off', 'hint'], fallback: () => 'hint', when: tickets => tickets.some(ticket => ticket.resume !== undefined), applies: (tickets, config, productRoot, instance) => typeof instance === 'string', find: resumedRed },
+  'resumed-together': { modes: MODES, fallback: () => 'refuse', when: tickets => tickets.filter(ticket => ticket.resume !== undefined).length > 1, applies: (tickets, config, productRoot, instance) => typeof instance === 'string', find: resumedTogether },
   'slow-command': { modes: ['off', 'hint'], fallback: () => 'hint', when: (tickets, instance, commands) => typeof instance === 'string' && commandsMeasured(tickets, instance, commands), applies: () => true, find: (tickets, config, productRoot, instance, commands) => slowCommands(tickets, instance, commands) },
 };
 export const RULE_NAMES = Object.keys(RULES);
@@ -197,7 +229,7 @@ export function loadPlanChecks(instance) {
   return problem ? { problem: `${PLAN_CHECKS} is not valid: ${problem}. Correct it, or remove it to run the checks with their default modes` } : { config };
 }
 
-// Each rule's mode, whether it applied to these tickets and what it found: `{ <rule>: { mode, applied, findings: [{ ticket, text }] } }`.
+// Each rule's mode, whether it applied to these tickets and what it found: `{ <rule>: { mode, applied, findings: [{ ticket, text, hint? }] } }`.
 // `productRoot`: the product's work tree, `instance`: the team's folder, when known; a rule that reads one does not apply without it.
 // `commands`: the batch's verification commands, which a ticket that names none of its own runs.
 export function runPlanChecks(tickets, config, productRoot, instance, commands) {
@@ -207,7 +239,7 @@ export function runPlanChecks(tickets, config, productRoot, instance, commands) 
   }));
 }
 
-const lines = (checks, mode) => Object.entries(checks).filter(([, check]) => check.mode === mode).flatMap(([name, check]) => check.findings.map(found => `${name} ${found.ticket}: ${found.text}`));
+const lines = (checks, mode) => Object.entries(checks).flatMap(([name, check]) => check.findings.filter(found => (found.hint ? 'hint' : check.mode) === mode).map(found => `${name} ${found.ticket}: ${found.text}`));
 export const hintLines = checks => lines(checks, 'hint');
 export const refusedLines = checks => lines(checks, 'refuse');
 
