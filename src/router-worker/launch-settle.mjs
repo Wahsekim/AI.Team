@@ -47,12 +47,12 @@ function carriesBrief(transcript, brief) {
 // has that line. What the engine quotes of a worker's words into the brief is never the start of a line, and
 // the user's request, which the runtime puts first in every agent's transcript, is not read.
 const USER_REQUEST = '[Workflow harness — user request]';
+const namesRun = (row, runId) => { try { return userTexts(readFileSync(row.file, 'utf8')).some(text => !text.startsWith(USER_REQUEST) && text.split('\n').some(line => line.trimStart().startsWith(`Loop config: runId=${runId}, `))); } catch { return false; } };
 // `args`: what the engine was launched with. `wrappers`: its agent types; `rows`: their metered workflow agents; `named`: the workflows whose Guardian names the run.
 export function workflowsNaming({ meter, args, runId }) {
   const guardType = args.guardianAgentType, wrappers = [guardType, ...args.plan.flatMap(item => [item.agentType, item.verifierAgentType])].filter(Boolean);
   const rows = (Array.isArray(meter?.subagents) ? meter.subagents : []).filter(row => row?.workflowRunId && wrappers.includes(row.agentType) && typeof row.file === 'string');
-  const names = row => { try { return userTexts(readFileSync(row.file, 'utf8')).some(text => !text.startsWith(USER_REQUEST) && text.split('\n').some(line => line.trimStart().startsWith(`Loop config: runId=${runId}, `))); } catch { return false; } };
-  return { wrappers, rows, named: [...new Set(rows.filter(row => row.agentType === guardType && names(row)).map(row => row.workflowRunId))] };
+  return { wrappers, rows, named: [...new Set(rows.filter(row => row.agentType === guardType && namesRun(row, runId)).map(row => row.workflowRunId))] };
 }
 // The engine starts its agents one after another; the workflow journal keeps that order.
 function meteredRun(meter, args, runId) {
@@ -75,6 +75,26 @@ const outputWhole = row => row.finished === true && known(row.output) && row.out
 
 // Whether the agent that ran a stopped call next ran to its end, as the meter reads its transcript: after two cuts in a row, the first one's is the second cut agent.
 const rerunOf = row => row.finished === true ? 'completed' : row.finished === false ? 'not-completed' : 'unknown';
+
+const isRefused = row => row.finished === false && typeof row.refused?.error === 'string' && typeof row.refused.status === 'number';
+// A resumed run (resumeFromRunId) reruns the call it was stopped in with a new agent, started right after the one that never finished. Null when the agents are not the calls.
+function madeBy(expected, agents) {
+  const fits = list => list.length === expected.length && list.every((row, i) => row.agentType === expected[i].agentType);
+  const rows = fits(agents) ? agents : agents.filter((row, i) => !(row.finished === false && agents[i + 1]?.agentType === row.agentType));
+  return fits(rows) ? rows : null;
+}
+// One usage limit refuses several calls in a row, so a refused agent and its rerun can have other agents between them: when the agents as they stand are not the calls, they are matched again without the refused ones.
+function callAgents({ expected, metered, missing, guardType, runId }) {
+  const asTheyStand = madeBy(expected, metered);
+  if (asTheyStand) return asTheyStand;
+  const rows = madeBy(expected, metered.filter(row => !isRefused(row)));
+  const ranAgain = (row, at) => metered.slice(at + 1).some(next => next.agentType === row.agentType && rows.includes(next));
+  // With a transcript missing, an agent that was cut could be taken for the call the missing one made.
+  need(rows && !missing.length && metered.every((row, at) => !isRefused(row) || ranAgain(row, at)), 'The metered agents are not the calls of this run, in order');
+  const stray = metered.find(row => row.agentType === guardType && !namesRun(row, runId));
+  need(!stray, `Guardian ${stray?.agentId} of the metered run does not name run ${runId}: the meter mixes agents of another run and cannot settle this one. Mark the batch: rw-batch.mjs settle --not-metered "<reason>" --instance <instance-root>`);
+  return rows;
+}
 
 // A ref id keeps the loop's plain alphabet; one journal holds one ticket, so the name only has to read.
 const refName = ticket => ticket.replaceAll('#', '_');
@@ -185,15 +205,12 @@ export function settleEngineRun({ launch, close, result, meter, rules }) {
     if (k < account.attempts[i] || checkerCalled(result.results[i])) expected.push({ index: i, attempt: k, duty: 'check', agentType: plan[i].verifierAgentType });
   }
   expected.push({ index: null, attempt: null, duty: 'guard', agentType: guardType });
-  const fits = list => list.length === expected.length && list.every((row, i) => row.agentType === expected[i].agentType);
-  // A resumed run (resumeFromRunId) reruns the call it was stopped in with a new agent, started right after the one that never finished.
-  const abandoned = fits(metered) ? [] : metered.filter((row, i) => row.finished === false && metered[i + 1]?.agentType === row.agentType);
-  const rows = metered.filter(row => !abandoned.includes(row));
-  need(fits(rows), 'The metered agents are not the calls of this run, in order');
+  const rows = callAgents({ expected, metered, missing, guardType, runId: result.runId }), abandoned = metered.filter(row => !rows.includes(row));
 
   const findings = abandoned.map(stopped => {
-    const again = metered.slice(metered.indexOf(stopped)).find(next => !abandoned.includes(next)), call = expected[rows.indexOf(again)];
-    return { code: 'CALL_ABANDONED', ticket: call.index === null ? null : plan[call.index].ticket, duty: call.duty, attempt: call.attempt, agentId: stopped.agentId, tokens: stopped.harnessEq, ...meterRead(stopped), rerun: rerunOf(metered[metered.indexOf(stopped) + 1]) };
+    const later = metered.slice(metered.indexOf(stopped) + 1), alike = later.filter(row => row.agentType === stopped.agentType), callOf = list => expected[rows.indexOf(list.find(row => rows.includes(row)))];
+    const call = callOf(alike), next = callOf(later), named = ({ index, duty, attempt }) => ({ ticket: index === null ? null : plan[index].ticket, duty, attempt });
+    return { code: 'CALL_ABANDONED', ...named(call), agentId: stopped.agentId, tokens: stopped.harnessEq, ...meterRead(stopped), rerun: rerunOf(alike[0]), ...(next === call ? {} : { startedBefore: named(next) }) };
   });
   const row = (index, attempt, duty) => rows[expected.findIndex(call => call.index === index && call.attempt === attempt && call.duty === duty)] ?? null;
   // A skipped ticket made no call: settleRun reports it as skipped, with no settlement.

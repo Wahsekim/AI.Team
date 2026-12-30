@@ -35,12 +35,21 @@ settlement: in the batch's archive folder once the batch is archived.
    runs that call again with a new agent, started right after the one that
    never finished. When the agents are not the calls as they stand, each
    agent that did not finish (`finished: false`) and is followed by an agent
-   of the same wrapper is set aside as the finding `CALL_ABANDONED`: the
+   of the same wrapper is set aside as the finding `CALL_ABANDONED`. When the
+   rest are still not the calls, the same rule runs once more without the
+   agents the meter marks `refused`, and those are set aside too. This second
+   pass needs, for each refused agent, a later agent of the same wrapper that
+   made a call. It also needs every Guardian of the workflow to name this
+   batch's run id, and a transcript for every agent the workflow journal
+   started. `refused` (`error`, `status`) means that every answer in
+   the transcript is the runtime's usage-limit refusal (`rate_limit`, 429)
+   with no usage and no tool call, so the agent did no work. The finding holds the
    ticket (`null` for the Guardian), duty and attempt of the call run again,
    the stopped agent's `agentId` and its `tokens`, and `rerun`: `completed`
-   when the agent that ran the call next finished, `not-completed` when it did
+   when the next agent of that wrapper finished, `not-completed` when it did
    not, `unknown` when the meter does not say. After two cuts in a row the
-   first one's next agent is the second cut agent, so it says `not-completed`. Those tokens are in no
+   first one's next agent is the second cut agent, so it says `not-completed`. `startedBefore`
+   names the call that ran next when that is another call. Those tokens are in no
    ticket's usage and no `input+cache_creation` total of the run. Any other
    difference is refused.
 4. A call whose transcript does not carry the brief frozen for it is a
@@ -232,7 +241,8 @@ above it.
   from them (the gate decisions, the totals, the halt reason, the queues, the
   counts, the log lines). All of them must show the same resume: the replayed
   calls come first, and at least one call was measured. In the meter, each
-  replayed call finished, and no call was cut after the first measured one.
+  replayed call finished, and no call was cut after the first measured one (a
+  finding with `startedBefore` is placed by the call it names there).
   When one of these does not hold, or a figure is missing, nothing is left out,
   and the batch settles as it would have. A ticket's statuses and its
   verification are taken as the return gives them: they are not checked against

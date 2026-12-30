@@ -5,6 +5,7 @@ import { chmodSync, copyFileSync, existsSync, readdirSync, readFileSync, rmSync,
 import { join } from 'node:path';
 import { recordDelivery } from '../src/router-worker/batch-deliver.mjs';
 import { ticket, edits, engineRun } from './fixtures/router-worker/review.mjs';
+import { refusalEntry } from './fixtures/router-worker/meter.mjs';
 import { TWO, STRAY, json, cli, close, keep, returned, engineMetered, answered, running, finish, sessionOf, pastIn, pastsIn, said, ready, linesIn, pasted, HIGH } from './fixtures/router-worker/chain.mjs';
 
 const BATCH = 'kit/scripts/rw-batch.mjs';
@@ -19,6 +20,17 @@ test('an unfinished agent stops before settle, one with no answer at all too, an
   writeFileSync(join(sessionOf(f), 'subagents/agent-two.meta.json'), JSON.stringify({ agentType: 'helper', finished: true })); writeFileSync(join(sessionOf(f), 'subagents/agent-two.jsonl'), '');
   const silent = finish(f, runId); assert.match(silent.stdout, /STOPPED at measure \(unfinished\)[\s\S]*"agent":"two"/); assert.equal(settled(), false);
   const passed = finish(f, runId, ...pastsIn(silent)); assert.equal(settled(), true); assert.match(passed.stdout, /its stop \(unfinished\) was passed/);
+});
+
+test('an unfinished agent a usage limit refused still stops finish with the same digest, and the stop says that it did no work', async t => {
+  const { f, runId } = await ready(t), review = ['--review', `code=${answered(f)}`], NO_WORK = 'refused by a usage limit, no work done'; running(f, 'one'); running(f, 'two');
+  const plain = finish(f, runId, ...review); assert.equal(plain.status, 2, said(plain)); assert.ok(!plain.stdout.includes(NO_WORK));
+  writeFileSync(join(sessionOf(f), 'subagents/agent-one.jsonl'), `${JSON.stringify(refusalEntry('one'))}\n`);
+  const run = finish(f, runId); assert.equal(run.status, 2, said(run)); assert.match(run.stdout, /STOPPED at measure \(unfinished\)/);
+  const lineOf = agent => run.stdout.split('\n').find(line => line.includes(`"agent":"${agent}"`));
+  assert.ok(lineOf('one').includes(NO_WORK), run.stdout); assert.ok(!lineOf('two').includes(NO_WORK), run.stdout);
+  assert.equal(has(f, `batches/${runId}/settlement.json`), false); assert.deepEqual(pastsIn(run), pastsIn(plain));
+  finish(f, runId, ...pastsIn(run)); assert.equal(has(f, `batches/${runId}/settlement.json`), true);
 });
 
 const LEFT_OUT = / +(\d+) unfinished agent\(s\) of other workflows of the session left out/;

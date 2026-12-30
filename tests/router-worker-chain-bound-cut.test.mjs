@@ -81,6 +81,11 @@ for (const [change, passed] of [
   for (const end of ['signal', 'fault']) { const { text } = await resumed(t, guarded, { end, batch, passed }); assert.deepEqual(above(text), ['helper-0', 'helper-1'], text); }
 });
 
+test('the file that lists the unfinished agents says which a usage limit refused', async t => {
+  const { listed } = await resumed(t, unfinished(50).map((row, i) => i === 49 ? { ...row, refused: { error: 'rate_limit', status: 429 } } : row), { end: 'signal' });
+  assert.deepEqual(listed().split('\n').filter(line => line.includes('refused')), ['helper-49  helper  refused by a usage limit, no work done']);
+});
+
 test('an agent id that two workflows hold counts as shown only when both of its rows are', async t => {
   const twice = count => [...unfinished(count), unfinished(count).at(-1)].map((row, i) => ({ ...row, workflowRunId: `wf_${i}` }));
   const few = await resumed(t, twice(3), { end: 'signal' }); for (const at of [2, 3]) assert.ok(few.text.slice(0, Math.max(few.text.indexOf(PAST), 0)).includes(`"agent":"helper-2","type":"helper","workflow":"wf_${at}"`), few.text);

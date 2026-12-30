@@ -25,7 +25,7 @@ function unfinishedIn(meter, { runId, batch }) {
 }
 // Read once for a run of the meter: the transcripts it names can change, and the summary must list the agents --past was compared with.
 function foundIn(file, s) {
-  const meter = readJSON(file), { counted, others } = unfinishedIn(meter, s), unfinished = counted.map(row => ({ agent: row.agentId, type: row.agentType, workflow: row.workflowRunId })).sort((a, b) => a.agent < b.agent ? -1 : 1);
+  const meter = readJSON(file), { counted, others } = unfinishedIn(meter, s), unfinished = counted.map(row => ({ agent: row.agentId, type: row.agentType, workflow: row.workflowRunId, ...(row.refused ? { state: 'refused by a usage limit, no work done' } : {}) })).sort((a, b) => a.agent < b.agent ? -1 : 1);
   return { meter, others, found: unfinished.length ? { why: 'unfinished', digest: digest(unfinished.map(row => row.agent)), show: { unfinished } } : null };
 }
 const stopOf = (step, s, o, ran) => step.stop !== FROM_OUTPUT ? step.stop(s, o) : ran?.found ?? null;

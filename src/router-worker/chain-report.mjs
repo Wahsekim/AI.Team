@@ -49,7 +49,7 @@ export function reporterOf({ name, runId, o, commands, next, detail = () => ({})
     const agents = stops.flatMap(({ stop }) => stop.show.unfinished ?? []), rows = agents.map(row => JSON.stringify(row));
     if (needs.filter(line => rows.some(row => line.endsWith(row))).length >= rows.length) return ['continue, once you have decided:', `  ${line}`];
     const file = join(commands.folder(), 'UNFINISHED.txt');
-    writeFileSync(file, [...agents.map(({ agent, type, workflow }) => `${agent}  ${type}${workflow ? `  workflow ${workflow}` : ''}`), '', 'continue, once you have decided on each of them:', `  ${line}`, ''].join('\n'));
+    writeFileSync(file, [...agents.map(({ agent, type, workflow, state }) => `${agent}  ${type}${workflow ? `  workflow ${workflow}` : ''}${state ? `  ${state}` : ''}`), '', 'continue, once you have decided on each of them:', `  ${line}`, ''].join('\n'));
     return [`${agents.length} agents are unfinished and not all are shown here. Read each in ${relative(o.root, file)}, which ends with the line that goes on`];
   }
   // The way on after an end that is no stop. The line passes the meter's stop again only beside each agent that --past accepts.

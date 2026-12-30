@@ -352,8 +352,10 @@ of the stopped agent is never known whole, so no command turns this status into
 
 The status holds nothing. `commit`, `deliver` and the next `before` do not read
 it: `before` asks only that the batch is settled. The kit asks no decision of
-the owner for it. The PM reads the finding's `rerun`. It describes the agent
-that ran the call next. When a call was cut twice in a row, the first finding
+the owner for it. An agent that a usage limit refused before any work is set
+aside in the same way, with 0 tokens
+([settle-and-commit.md](settle-and-commit.md), "Settle", step 3). The PM reads the
+finding's `rerun`. It describes the agent that ran the call next. When a call was cut twice in a row, the first finding
 says `not-completed`, because the next agent was cut too, and the last finding of
 the call says how the call ended:
 
