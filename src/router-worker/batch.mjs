@@ -13,6 +13,7 @@ import { resumePlan, applyResume, revertResume } from './batch-resume.mjs';
 import { checkOnlySource } from './batch-check-only.mjs';
 import { settleAborted } from './review-resolve.mjs';
 import { earlierRuns } from './earlier-runs.mjs';
+import { heldFindings } from './held-work.mjs';
 import { PACKAGES } from './packages.mjs';
 import { checkBase } from './baseline.mjs';
 import { frozenSetting, routedSetting } from './external-setting.mjs';
@@ -156,7 +157,7 @@ export async function beforeBatch({ teamRoot, instanceRoot, batch, startAsIs = f
     DRAFT_CHECKS.runId({ instance, runId });
     // Decision 10: the ceiling is computed, never chosen. The engine stops dispatching at 80% of it.
     const run = runOf({ batch, limits, first, runId }), ceiling = run.budgetCeilingTokens, allPaths = [...new Set(batch.tickets.flatMap(ticket => ticket.paths))].sort();
-    const inputs = batch.tickets.map((ticket, i) => inputOf(ticket, { batch, profile, wrappers, product, productRoot, searchScript: searchScriptOf(resolve(teamRoot)), limits, allPaths, gitCommands: gitCommands[i], resumedPaths: plans[i]?.paths,
+    const inputs = batch.tickets.map((ticket, i) => inputOf(ticket, { batch, profile, wrappers, product, productRoot, searchScript: searchScriptOf(resolve(teamRoot)), limits, allPaths, gitCommands: gitCommands[i], resumedPaths: plans[i]?.paths, heldFindings: plans[i] && heldFindings(instance, plans[i]),
       ranBefore: ran[i].count ? { runs: ran[i].runs, count: ran[i].count, replan: ticket.replan } : null, pkg: packages[i], rules }));
     // A ticket's text as the batch seals it: what a later batch compares to tell the same ticket (batch-check-only.mjs).
     const sealed = batch.tickets.map((ticket, i) => ({ id: ticket.id, title: ticket.title, goal: ticket.goal, acceptance: ticket.acceptance, size: ticket.size, commitMessage: ticket.commitMessage ?? `${ticket.id}: ${ticket.title}`, paths: ticket.paths, expectedPaths: inputs[i].proposal.expectedPaths, dependsOn: ticket.dependsOn ?? [], ...(ticket.sharedPaths ? { sharedPaths: ticket.sharedPaths } : {}), moves: ticket.moves ?? [], deletes: ticket.deletes ?? [], declared: declaredOf(ticket, batch.sensitivePaths), ...(ticket.origin ? { origin: ticket.origin } : {}), ...(ticket.readFirst ? { readFirst: ticket.readFirst } : {}),

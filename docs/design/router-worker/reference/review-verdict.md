@@ -297,9 +297,11 @@ is not yet shown by a live run.
   tickets, each finding's result) is written into the state record; then
   the history, each part skipping what is already there:
   `reviews/findings.jsonl` (one line per HIGH finding: its identity, rule,
-  file, line and result, with `rationale: {summary, reason?, transcript?}`
-  when `escalated`, and also with `contested: "kept"|"unanswered"` when the PM
-  accepted a contested one), `reviews/tickets.jsonl` (outcome `rejected` or
+  file, line, summary and result, its `closure` when the first answer raised it
+  (one line, cut at 300 characters; a finding first raised in the second
+  answer, and a line an earlier kit wrote, have none), with
+  `rationale: {summary, reason?, transcript?}` when `escalated`, and also
+  with `contested: "kept"|"unanswered"` when the PM accepted a contested one), `reviews/tickets.jsonl` (outcome `rejected` or
   `held-for-owner`; after the findings, so no rejection stands without its
   finding lines), an owner to-do per escalated finding in
   `owner-todo.json`, and the ledger line `REVIEW <run> <reviewer> FINAL
@@ -410,13 +412,16 @@ is not yet shown by a live run.
   findings on the work these tickets resume": in a fenced block quoted as
   data, one JSON line per finding in `reviews/findings.jsonl` of that run,
   reviewer and ticket with result `accepted-by-author` or `escalated`
-  (`{ticket, batch, id, rule, file, line, summary, result}`, with the
+  (`{ticket, batch, id, rule, file, line, summary, result}`, with `closure`
+  when the record has it, and with the
   rationale's reason as `lastWord` when the reviewer's second answer gave
   it, or as `noAnswer` when no second answer came and the reason says why).
   A line longer than 1000 characters is folded, as every line of a brief
   is. A line with no finding results gives `{ticket, batch, summary,
   result}` from its `finding`. A ticket that resumes nothing, or a copy
-  edited outside the held folders, gets neither.
+  edited outside the held folders, gets neither. The worker of the resuming
+  ticket gets the findings of every reviewer the walk finds
+  ([stopping-and-resuming.md](stopping-and-resuming.md)).
 
 ## Resolve
 

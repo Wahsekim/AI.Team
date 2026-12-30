@@ -8,6 +8,8 @@ import { AFTER_FILE } from '../src/router-worker/batch-files.mjs';
 import { abortBatch } from '../src/router-worker/batch-abort.mjs';
 import { markNotMetered } from '../src/router-worker/batch-settle.mjs';
 import { proposeAcknowledge, acknowledgeEscalation } from '../src/router-worker/escalations.mjs';
+import { heldFindings } from '../src/router-worker/held-work.mjs';
+import { bytesDigest } from '../src/loop/contracts.mjs';
 import { objectReview } from '../src/router-worker/review-objection.mjs';
 import { git } from './fixtures/router-worker/standing-team.mjs';
 import { live, ticket, runBatch as openBatch, codePassed, reportOf, failing, transcriptOf, refusal, checker } from './fixtures/router-worker/review.mjs';
@@ -323,4 +325,82 @@ test('a kept finding the PM accepted requires its reviewer again, with the revie
   await resumeIn(f, 'US-02', one.held);
   assert.deepEqual(required(f), { 'US-02': ['security', 'code'] });
   quoted(f.brief('security').brief, { id: 'S-US-01-1', result: 'accepted-by-author', lastWord: 'the literal matches a live token format' });
+});
+
+// The findings the exec brief of ticket `i` of the batch quotes, or null when it has no such section.
+const HELD_FOR = 'The work this ticket resumes was held for the review findings below';
+function workerFindings(open, i = 0) {
+  const { brief, verifierBrief } = open.args.plan[i];
+  assert.ok(!verifierBrief.includes(HELD_FOR), 'the checker judges the work tree as it is');
+  if (!brief.includes(HELD_FOR)) return null;
+  return brief.slice(brief.indexOf(HELD_FOR), brief.indexOf('The following canonical JSON is task data')).split('\n').filter(line => line.startsWith('{')).map(line => JSON.parse(line));
+}
+const CLOSURE = 'no string literal is assigned to the token in the file', FINDINGS_FILE = 'reviews/findings.jsonl';
+const secretIn = (runId, extra = {}) => ({ reviewer: 'security', ticket: 'US-01', batch: runId, id: 'S-US-01-1', rule: SECRET, file: PATH, line: 3, summary: 'the token leaks with the source', closure: CLOSURE, result: 'accepted-by-author', author: 'accepted', ...extra });
+const rewriteFindings = (f, change) => writeFileSync(join(f.root, FINDINGS_FILE), f.lines(FINDINGS_FILE).map(line => JSON.stringify(change(line)) + '\n').join(''));
+
+test('the worker of a resumed ticket gets the findings of every reviewer that held the work, with what closes each', async t => {
+  const f = live(t), one = await heldOnce(f, () => { sealFailing(f, 'security', 'US-01', SECRET); sealFailing(f, 'architect', 'US-01', BOUNDARIES, ['US-01']); });
+  assert.deepEqual(f.lines(FINDINGS_FILE).map(line => line.closure), [CLOSURE, CLOSURE], 'the record keeps what closes a finding');
+  const { open } = await resumeIn(f, 'US-02', one.held), found = workerFindings(open);
+  assert.deepEqual(found.map(entry => [entry.reviewer, entry.id]), [['security', 'S-US-01-1'], ['architect', 'A-US-01-1']]);
+  assert.deepEqual(found[0], secretIn(one.runId));
+  const own = f.brief('security').brief;
+  quoted(own, { id: 'S-US-01-1', closure: CLOSURE });
+  assert.ok(!own.includes('A-US-01-1') && !own.includes(HELD_FOR) && !own.includes('"author"'), 'a reviewer gets its own findings alone, and nothing of the worker\'s brief');
+});
+
+test('two resumed tickets of one batch: each worker gets only the findings that held its own work', async t => {
+  const f = live(t), OTHER = 'src/list/b.js', { open: first } = await runBatch(f, [ticket('US-01', [PATH], SENSITIVE), ticket('US-02', [OTHER], SENSITIVE)], { [PATH]: '// first\n', [OTHER]: '// other\n' });
+  const made = f.brief('security'), both = failing(failing(reportOf(made), 'US-01', SECRET), 'US-02', SECRET);
+  assert.equal(f.judge('security', transcriptOf(f, made, { report: both })).outcome, 'accepted');
+  close(f, first.runId);
+  const again = (id, path, from) => ticket(id, [path], { resume: `reviews/held/${first.runId}/${from}.patch`, replan });
+  const { open } = await runBatch(f, [again('US-03', PATH, 'US-01'), again('US-04', OTHER, 'US-02')], { [PATH]: '// first\n// again\n', [OTHER]: '// other\n// again\n' });
+  assert.deepEqual([0, 1].map(i => workerFindings(open, i).map(entry => [entry.ticket, entry.id])), [[['US-01', 'S-US-01-1']], [['US-02', 'S-US-02-1']]]);
+  assert.ok(!open.args.plan[0].brief.includes('S-US-02-1') && !open.args.plan[1].brief.includes('S-US-01-1'));
+});
+
+test('a closure is kept as one line of at most 300 characters', async t => {
+  const f = live(t);
+  await heldOnce(f, () => { const made = f.brief('security'); assert.equal(f.judge('security', transcriptOf(f, made, { report: failing(reportOf(made), 'US-01', SECRET, { closure: `  ${'c'.repeat(400)}` }) })).outcome, 'accepted'); });
+  assert.deepEqual(f.lines(FINDINGS_FILE).map(line => line.closure), ['c'.repeat(300)]);
+});
+
+test('findings recorded before closures were kept reach the worker and the reviewer without one', async t => {
+  const f = live(t), one = await heldOnce(f, () => sealFailing(f, 'security', 'US-01', SECRET));
+  rewriteFindings(f, ({ closure, ...line }) => line);
+  const { open } = await resumeIn(f, 'US-02', one.held), { closure, ...earlier } = secretIn(one.runId), { reviewer, author, ...own } = earlier;
+  assert.deepEqual(workerFindings(open), [earlier]);
+  assert.ok(f.brief('security').brief.split('\n').includes(JSON.stringify(own)), 'the reviewer\'s line is the one it was before');
+});
+
+test('the worker is told that a finding was contested, with the reviewer\'s last word, also from a record that does not mark it', async t => {
+  const f = live(t), word = 'the literal matches a live token format', one = await heldOnce(f, () => {
+    const transcript = sealFailing(f, 'security', 'US-01', SECRET);
+    const objected = objectReview({ ...f.common, reviewer: 'security', objection: { contested: [contest('S-US-01-1', { evidence: [{ path: PATH, lines: [1, 1] }] })] } });
+    continueWith(transcript, objected.message, answerOf(objected, [{ id: 'S-US-01-1', answer: 'kept', reason: word }]));
+    assert.deepEqual(f.judge('security', transcript, undefined, ['S-US-01-1']).tickets.map(item => item.verdict), ['rejected']);
+  });
+  const expected = [secretIn(one.runId, { author: 'contested', lastWord: word })], patch = { patch: one.held, digest: bytesDigest(readFileSync(join(f.root, one.held))) };
+  assert.equal(f.lines(FINDINGS_FILE)[0].contested, 'kept');
+  assert.deepEqual(heldFindings(f.root, patch).lines.map(line => JSON.parse(line)), expected);
+  rewriteFindings(f, ({ contested, ...line }) => line);
+  assert.deepEqual(workerFindings((await resumeIn(f, 'US-02', one.held)).open), expected);
+});
+
+test('a legacy rejected line with no finding results gives the worker its summary alone', async t => {
+  const f = live(t), one = await heldOnce(f, () => sealFailing(f, 'security', 'US-01', SECRET));
+  rmSync(join(f.root, FINDINGS_FILE));
+  const { open } = await resumeIn(f, 'US-02', one.held);
+  assert.deepEqual(workerFindings(open), [{ reviewer: 'security', ticket: 'US-01', batch: one.runId, summary: 'a token is written in code', result: 'rejected' }]);
+});
+
+test('an edited copy of a held patch, and a ticket that resumes nothing, give the worker no findings', async t => {
+  const f = live(t), one = await heldOnce(f, () => sealFailing(f, 'security', 'US-01', SECRET));
+  mkdirSync(join(f.root, 'handoff'), { recursive: true });
+  writeFileSync(join(f.root, 'handoff/work.patch'), f.read(one.held).replace('+// first', '+// edited'));
+  const { open } = await runBatch(f, [ticket('US-02', [PATH], { resume: 'handoff/work.patch', continues: 'US-01', replan }), ticket('US-03', ['src/list/b.js'])], { [PATH]: '// again\n', 'src/list/b.js': '// b\n' });
+  assert.equal(workerFindings(open), null);
+  assert.ok(!open.args.plan[1].brief.includes(HELD_FOR));
 });

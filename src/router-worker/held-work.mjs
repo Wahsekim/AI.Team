@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { savedOriginsIn } from './earlier-runs.mjs';
 import { ARCHIVE } from './batch-files.mjs';
-import { TICKETS, linesOf } from './escalations.mjs';
+import { TICKETS, linesOf, contested } from './escalations.mjs';
 import { FINDINGS } from './review-dialogue.mjs';
 import { finalOf } from './review-judge.mjs';
 
@@ -40,20 +40,30 @@ function heldBy(instance, resume) {
 export const heldCauses = (instance, resume, paths) => heldBy(instance, resume)
   .flatMap(line => paths.map(path => ({ reviewer: line.reviewer, heldBy: { runId: line.runId, ticket: line.ticket }, path })));
 
-// `reviewer`'s findings that held the work of `held` ([{ runId, ticket }]). A withdrawn or lowered finding held nothing.
-// A line with no finding results, as an archive from before them holds, gives its one-line finding.
-export function earlierFindings(instance, reviewer, held) {
+// The findings that held the work of `held` ([{ runId, ticket, reviewer }]). A withdrawn or lowered finding held nothing.
+// A line with no finding results, as an archive from before them holds, gives its one-line finding, and no `author`: it does not say.
+function findingsOf(instance, held) {
   const findings = linesOf(join(instance, FINDINGS)), outcomes = linesOf(join(instance, TICKETS));
-  return held.flatMap(({ runId, ticket }) => {
+  return held.flatMap(({ runId, ticket, reviewer }) => {
     const mine = entry => entry.runId === runId && entry.reviewer === reviewer && same(entry.ticket, ticket);
     const own = findings.filter(entry => mine(entry) && HELD_BY.includes(entry.result));
     // A finding's reason is the reviewer's only from its second answer; otherwise it says why none came. One with no `contested`
     // has only its review's event to tell.
     const unmarked = finalOf(verdictsIn(instance, runId), reviewer)?.finalizes === 'second-answer' ? 'lastWord' : 'noAnswer';
     const saidOf = entry => ({ kept: 'lastWord', unanswered: 'noAnswer' })[entry.contested] ?? unmarked;
-    if (own.length) return own.map(entry => ({ ticket, batch: runId, id: entry.id, rule: entry.rule, file: entry.file, line: entry.line, summary: entry.summary, result: entry.result,
+    if (own.length) return own.map(entry => ({ reviewer, ticket, batch: runId, id: entry.id, rule: entry.rule, file: entry.file, line: entry.line, summary: entry.summary, ...(entry.closure ? { closure: entry.closure } : {}), result: entry.result,
+      author: contested(entry) || entry.rationale?.reason ? 'contested' : 'accepted',
       ...(entry.rationale?.reason ? { [saidOf(entry)]: entry.rationale.reason } : {}) }));
     const legacy = outcomes.find(entry => mine(entry) && HELD.includes(entry.outcome));
-    return legacy ? [{ ticket, batch: runId, summary: legacy.finding, result: legacy.outcome }] : [];
+    return legacy ? [{ reviewer, ticket, batch: runId, summary: legacy.finding, result: legacy.outcome }] : [];
   });
+}
+
+// `reviewer`'s own of them, as its brief quotes them.
+export const earlierFindings = (instance, reviewer, held) => findingsOf(instance, held.map(work => ({ ...work, reviewer }))).map(({ reviewer: _, author, ...line }) => line);
+
+// Every reviewer's, for the worker of the ticket that resumes the work: one JSON line each and the file that records them, or null.
+export function heldFindings(instance, resume) {
+  const lines = findingsOf(instance, heldBy(instance, resume)).map(line => JSON.stringify(line));
+  return lines.length ? { record: FINDINGS, lines } : null;
 }

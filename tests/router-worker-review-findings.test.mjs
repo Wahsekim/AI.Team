@@ -24,7 +24,7 @@ test('a HIGH finding of an accepted report is accepted by the author: its ticket
   assert.equal(verdict.outcome, 'accepted', JSON.stringify(verdict.refusals));
   assert.deepEqual(verdict.tickets.map(item => [item.id, item.verdict, item.low]), [['US-01', 'rejected', 1], ['US-02', 'passed', 2]]);
   const key = { runId: open.runId, reviewer: 'security', briefAttempt: 1, ticket: 'US-01' };
-  const sealed = [1, 2].map(n => ({ ...key, id: `S-US-01-${n}`, rule: SECRET, file: 'src/authz.js', line: 3, summary: 'the token leaks with the source' }));
+  const sealed = [1, 2].map(n => ({ ...key, id: `S-US-01-${n}`, rule: SECRET, file: 'src/authz.js', line: 3, summary: 'the token leaks with the source', closure: 'no string literal is assigned to the token in the file' }));
   assert.deepEqual(verdict.tickets[0].findings, sealed, 'the first answer is provisional: its findings have no result yet');
   assert.deepEqual(verdict.tickets[1].findings, []);
   assert.deepEqual(f.lines('reviews/tickets.jsonl'), []);

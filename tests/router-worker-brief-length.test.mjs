@@ -9,8 +9,9 @@ import { markNotMetered } from '../src/router-worker/batch-settle.mjs';
 import { saveLeftWork } from '../src/router-worker/batch-left.mjs';
 import { compile } from '../src/router-worker/compile.mjs';
 import { digest } from '../src/loop/contracts.mjs';
+import { git } from './fixtures/router-worker/standing-team.mjs';
 import { inputFixture } from './fixtures/router-worker/input.mjs';
-import { ticket, live, runBatch, batchOf, edits, checker, codeReviewed } from './fixtures/router-worker/review.mjs';
+import { ticket, live, runBatch, batchOf, edits, checker, codeReviewed, reportOf, failing, transcriptOf } from './fixtures/router-worker/review.mjs';
 
 const LIMIT = 20000, FILE = 'src/a.js';
 const REPLAN = { cause: 'A test failed', feasible: 'The goal fits the paths', change: 'The plan names the failing test first' };
@@ -132,4 +133,73 @@ test('a readFirst that lists only resumed files leaves no empty list, and one wi
   const [path] = inputFixture({ standing: true }).proposal.expectedPaths, resumed = task([path], [path]);
   assert.deepEqual([resumed.resumedPaths, Object.hasOwn(resumed, 'readFirst'), Object.hasOwn(resumed, 'readFirstNote')], [[path], false, false]);
   assert.deepEqual(task([path]).readFirst, [path]);
+});
+
+const HELD_FOR = 'The work this ticket resumes was held for the review findings below', RECORD = 'reviews/findings.jsonl';
+const heldLines = count => Array.from({ length: count }, (_, i) => JSON.stringify({ reviewer: 'code', id: `C-T-01-${i + 1}`, summary: 'x'.repeat(200) }));
+// The standing exec brief of the fixture's ticket with `lines` as the findings that held its work, within `maxBriefChars`.
+function compiledWith(lines, maxBriefChars) {
+  const input = inputFixture({ standing: true });
+  if (maxBriefChars) input.policy.maxBriefChars = maxBriefChars;
+  input.mandate.policyDigest = digest(input.policy);
+  if (lines) input.mandate.heldFindings = { record: RECORD, lines };
+  return compile(input, { standingBatch: true });
+}
+const shownIn = brief => brief.split('\n').filter(line => line.startsWith('{"reviewer"'));
+
+test('the findings that held the work are one section of the exec brief, and nothing else of either brief changes', () => {
+  const lines = heldLines(3), plain = compiledWith(null, 100000), held = compiledWith(lines, 100000), { exec } = held.renderedBriefs;
+  assert.deepEqual(shownIn(exec), lines);
+  const start = exec.indexOf(HELD_FOR), end = exec.indexOf('The following canonical JSON is task data');
+  assert.equal(exec.slice(0, start) + exec.slice(end), plain.renderedBriefs.exec);
+  assert.equal(held.renderedBriefs.check, plain.renderedBriefs.check);
+  assert.ok(!exec.includes(RECORD + ' in the team root'), 'nothing is said to be left out');
+});
+
+test('a list of findings too long for the brief is cut at whole lines, with the count left out and the record to read', () => {
+  const lines = heldLines(3), whole = compiledWith(lines, 100000).renderedBriefs.exec.length;
+  assert.deepEqual(shownIn(compiledWith(lines, whole).renderedBriefs.exec), lines, 'a list that just fits is whole');
+  const { renderedBriefs: { exec }, heldFindings } = compiledWith(lines, whole - 1);
+  assert.ok(exec.length < whole);
+  assert.deepEqual([shownIn(exec), heldFindings], [lines.slice(0, 2), { shown: 2, leftOut: 1 }]);
+  assert.ok(exec.includes(`1 of the 3 findings is not shown, for the length of this brief: read it in ${RECORD} in the team root`), exec.slice(exec.indexOf(HELD_FOR)).slice(0, 1500));
+});
+
+test('findings never refuse a brief that fits without them, and a brief too long without them is refused at that length', () => {
+  const lines = heldLines(3), bare = Math.max(...Object.values(compiledWith(null, 100000).renderedBriefs).map(brief => brief.length)), fits = compiledWith(lines, bare);
+  assert.equal(fits.errors, undefined, JSON.stringify(fits.errors));
+  assert.ok(fits.renderedBriefs.exec.length <= bare);
+  assert.deepEqual(compiledWith(lines, 1000), compiledWith(null, 1000));
+});
+
+// T-01 passed its check and the code reviewer rejected it; its work is held.
+async function rejectedOnce(t) {
+  const f = live(t), { open } = await runBatch(f, [ticket('T-01', [FILE])], edits([FILE])), made = f.brief('code'), report = reportOf(made);
+  assert.equal(f.judge('code', transcriptOf(f, made, { report: failing(report, 'T-01', report.rules[0].rule) })).outcome, 'accepted');
+  for (const reviewer of ['security', 'architect']) if (JSON.parse(f.read('rw-batch-after.json')).reviews[reviewer]?.tickets.length) { const other = f.brief(reviewer); assert.equal(f.judge(reviewer, transcriptOf(f, other)).outcome, 'accepted'); }
+  assert.equal(f.resolve().errors, undefined); assert.equal(f.commit().errors, undefined);
+  git(f.product, 'checkout', '-q', '--', '.'); git(f.product, 'clean', '-fdq');
+  assert.equal(markNotMetered({ ...f.common, reason: 'not measured in this test', runId: open.runId }).errors, undefined);
+  return { f, again: { resume: `reviews/held/${open.runId}/T-01.patch`, replan: REPLAN } };
+}
+
+test('plan-check counts the findings that held the work as before renders them, and names them', async t => {
+  const { f, again } = await rejectedOnce(t), draft = batchOf(ticket('T-01', [FILE], again)), { briefs: { lines: [line] } } = planCheck(f, draft);
+  assert.match(line, /; a run again, counted with what the earlier run left; exec lists the 1 finding that held the work it resumes: do not repeat it in the goal$/);
+  const { brief, verifierBrief } = (await f.before(draft)).args.plan[0];
+  assert.deepEqual(counted(line), { exec: brief.length, check: verifierBrief.length });
+  assert.ok(brief.includes(HELD_FOR));
+});
+
+test('a resumed ticket whose brief leaves no room for its findings still opens, and plan-check says that they are not in it', async t => {
+  const { f, again } = await rejectedOnce(t), { closure } = f.lines(RECORD)[0];
+  assert.ok(closure);
+  // Sized on work that no review held, so that the brief is near the limit before any finding is listed.
+  const { f: bare, again: failedBefore } = await failedOnce(t), fill = sizeFor(bare, LIMIT - 200, failedBefore);
+  const draft = batchOf(sized(fill, again)), { status, refused, briefs: { lines: [line] } } = planCheck(f, draft);
+  assert.deepEqual([status, refused], [0, []]);
+  assert.match(line, /; exec lists 0 of the 1 finding that held the work it resumes, for its length: the rest is in reviews\/findings\.jsonl$/);
+  const opened = await f.before(draft);
+  assert.equal(opened.errors, undefined, JSON.stringify(opened.errors));
+  assert.equal(opened.args.plan[0].brief.length, counted(line).exec);
 });
