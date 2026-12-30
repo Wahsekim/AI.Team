@@ -32,7 +32,7 @@
 // Workflow agents have no flag in meta.json: theirs is read from the run's
 // journal.jsonl (a `result` entry = finished, `started` only = not finished).
 // refused: {error, status} is there only for an agent whose every assistant
-// entry is a usage-limit refusal with zero usage: it did no work. Another API
+// entry is a usage-limit refusal with zero usage and no tool call: it did no work. Another API
 // error, or a refusal after an answer, is not marked.
 //
 // A turn is one unique message id (uniqueMessages); firstTurn is the first id's
@@ -149,6 +149,7 @@ function sumAssistant(file, entries) {
 const REFUSAL = { error: 'rate_limit', status: 429 }
 const isRefusal = e => e.isApiErrorMessage === true && e.error === REFUSAL.error && e.apiErrorStatus === REFUSAL.status
   && e.message.model === '<synthetic>' && TOKEN_FIELDS.every(f => e.message.usage[f] === 0)
+  && ![e.message.content].flat().some(block => block?.type === 'tool_use')
 function refusalOf(entries) {
   const answers = entries.map(({ e }) => e).filter(e => e.type === 'assistant')
   return answers.length > 0 && answers.every(isRefusal) ? { refused: REFUSAL } : {}

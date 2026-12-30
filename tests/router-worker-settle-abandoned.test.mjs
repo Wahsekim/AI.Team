@@ -107,16 +107,38 @@ test('a call refused twice, the Guardian after it each time, names the next agen
     [['check', 'wf_1-killed0', 'not-completed'], ['guard', 'wf_1-killed1', 'not-completed'], ['check', 'wf_1-killed2', 'completed'], ['guard', 'wf_1-killed3', 'completed']]);
 });
 
-test('only an agent the meter shows as refused and not finished is set aside before another type', async t => {
+test('pins main\'s result: an agent before another type that is not refused, finished, or never ran again is refused', async t => {
   const b = await closed(t), altered = change => { const meter = b.meter({ killed: LIMIT_CUT }); return { ...meter, subagents: meter.subagents.map(row => row.agentId === 'wf_1-killed1' ? change(row) : row) }; };
   for (const [name, meter] of [
     ['a refused exec with no exec after it', () => b.meter({ killed: [[6, 4, 0, REFUSED]] })],
+    ['a mark that is no object', () => altered(row => ({ ...row, refused: true }))], ['a mark with no status', () => altered(row => ({ ...row, refused: { error: 'rate_limit' } }))],
+    ['a mark whose error is no text', () => altered(row => ({ ...row, refused: { error: 429, status: 429 } }))], ['a mark whose status is no number', () => altered(row => ({ ...row, refused: { error: 'rate_limit', status: '429' } }))],
     ['an extra agent that finished', () => altered(row => ({ ...row, finished: true }))], ['one not known to have finished', () => altered(row => ({ ...row, finished: null }))],
-    ['a meter older than the field', () => altered(({ refused, ...row }) => row)],
-    ['a check that worked before the limit stopped it', () => b.meter({ killed: [[1, 1, 3000, 'limited'], [1, 6, 0, REFUSED]] })]]) assert.match(refusal(b.settle(meter())).reason, NOT_THE_CALLS, name);
+    ['a meter older than the field', () => altered(({ refused, ...row }) => row)]]) assert.match(refusal(b.settle(meter())).reason, NOT_THE_CALLS, name);
 });
 
-test('a refused agent run again at once settles the same with a meter older than the field', async t => {
+test('a refused agent stands in for no call whose transcript is missing', async t => {
+  const b = await closed(t), without = agentId => { const meter = b.meter({ killed: LIMIT_CUT }); return { ...meter, subagents: meter.subagents.filter(row => row.agentId !== agentId) }; };
+  for (const agentId of ['wf_1-check0', 'wf_1-exec0', 'wf_1-exec1', 'wf_1-check1', 'wf_1-guard']) assert.match(refusal(b.settle(without(agentId))).reason, NOT_THE_CALLS, agentId);
+});
+
+test('a check that worked before the limit stopped it is set aside with its tokens, beside the Guardian refused after it', async t => {
+  const b = await closed(t), settled = b.settle(b.meter({ killed: [[1, 1, 3000, 'limited'], [1, 6, 0, REFUSED]] }));
+  assert.equal(settled.errors, undefined, JSON.stringify(settled.errors));
+  assert.deepEqual([figures(settled), callsOf(settled), settled.status], [SETTLED, CALLS, 'review']);
+  assert.deepEqual(cutsOf(settled).map(({ ticket, duty, attempt, agentId, tokens, rerun }) => [ticket, duty, attempt, agentId, tokens, rerun]),
+    [['TK-1', 'check', 1, 'wf_1-killed0', 3010, 'completed'], [null, 'guard', null, 'wf_1-killed1', 0, 'completed']]);
+});
+
+test('when refused agents are set aside, every Guardian of the folder names this run', async t => {
+  const b = await closed(t), renamed = (agentId, line) => { const meter = b.meter({ killed: [[0, 6, 0, REFUSED]] }), { file } = meter.subagents.find(row => row.agentId === agentId);
+    const text = readFileSync(file, 'utf8'), changed = text.replace(/Loop config: runId=[^,]+, /, line); assert.notEqual(changed, text); writeFileSync(file, changed); return meter; };
+  for (const [agentId, line] of [['wf_1-guard', 'Loop config: runId=another-run, '], ['wf_1-guard', ''], ['wf_1-killed0', 'Loop config: runId=another-run, ']])
+    assert.match(refusal(b.settle(renamed(agentId, line))).reason, new RegExp(`^Guardian ${agentId} of the metered run does not name run `), `${agentId} ${line}`);
+  assert.equal(b.settle(b.meter({ killed: [[0, 6, 0, REFUSED]] })).errors, undefined);
+});
+
+test('pins main\'s result: a refused agent run again at once settles the same with a meter older than the field', async t => {
   const settledWith = async change => { const b = await closed(t), meter = b.meter({ killed: [[5, 5, 0, REFUSED]] }), { findings, status, calls, run } = b.settle({ ...meter, subagents: meter.subagents.map(change) }); return { findings, status, calls, gate: run.runGate }; };
   const older = await settledWith(({ refused, ...row }) => row);
   assert.deepEqual(older.findings.map(finding => [finding.code, finding.rerun]), [['CALL_ABANDONED', 'completed'], ['OUTPUT_NOT_MEASURED', undefined]]);
@@ -203,7 +225,7 @@ test('a call that was cut and never run again is a call of the run with no CALL_
   assert.equal(settled.calls.find(call => call.agentId === 'wf_1-check2').finished, false);
 });
 
-test('a call refused by a usage limit and never run again settles as a call of the run, with no CALL_ABANDONED', async t => {
+test('pins main\'s result: a call refused by a usage limit and never run again settles as a call of the run, with no CALL_ABANDONED', async t => {
   let checks = 0; const pass = agentsOf(['echo verified-by-kit', 'pwd']).verifier;
   const b = await closed(t, undefined, { verifier: () => ++checks === 3 ? null : pass() });
   const refused = file => writeFileSync(file, [...readFileSync(file, 'utf8').split('\n').filter(line => line && !line.includes('"type":"assistant"')), JSON.stringify(refusalEntry('wf_1-check2'))].join('\n'));

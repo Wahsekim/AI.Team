@@ -32,17 +32,17 @@ settlement: in the batch's archive folder once the batch is archived.
 3. The metered agents of that run must be the calls of the batch, in the
    engine's order: execute and check for each ticket that ran, then the
    Guardian. A run stopped during a call and resumed (`resumeFromRunId`)
-   runs that call again with a new agent. The agents are matched to the calls
-   from the last one back. An agent that did not finish (`finished: false`) can
-   be set aside as the finding `CALL_ABANDONED` in two cases: the next agent has
-   the same wrapper, or the meter marks it `refused` and an agent of the same
-   wrapper ran later. `refused` (`error`, `status`) means that every answer in
-   the agent's transcript is the runtime's usage-limit refusal
-   (`rate_limit`, 429) with no usage, so the agent did no work. An agent that
-   worked before the limit stopped it, or that met another API error, is not
-   `refused`. One limit can refuse a check and then the Guardian, so the agent
-   after a refused one can be of another wrapper. An agent that finished is
-   never set aside. The finding holds the
+   runs that call again with a new agent, started right after the one that
+   never finished. When the agents are not the calls as they stand, each
+   agent that did not finish (`finished: false`) and is followed by an agent
+   of the same wrapper is set aside as the finding `CALL_ABANDONED`. When the
+   rest are still not the calls, the same rule runs once more without the
+   agents the meter marks `refused`, and those are set aside too. This second
+   pass needs, for each refused agent, a later agent of the same wrapper that
+   made a call. It also needs every Guardian of the workflow to name this
+   batch's run id. `refused` (`error`, `status`) means that every answer in
+   the transcript is the runtime's usage-limit refusal (`rate_limit`, 429)
+   with no usage and no tool call, so the agent did no work. The finding holds the
    ticket (`null` for the Guardian), duty and attempt of the call run again,
    the stopped agent's `agentId` and its `tokens`, and `rerun`: `completed`
    when the next agent of that wrapper finished, `not-completed` when it did

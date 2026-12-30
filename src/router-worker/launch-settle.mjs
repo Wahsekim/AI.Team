@@ -47,12 +47,12 @@ function carriesBrief(transcript, brief) {
 // has that line. What the engine quotes of a worker's words into the brief is never the start of a line, and
 // the user's request, which the runtime puts first in every agent's transcript, is not read.
 const USER_REQUEST = '[Workflow harness — user request]';
+const namesRun = (row, runId) => { try { return userTexts(readFileSync(row.file, 'utf8')).some(text => !text.startsWith(USER_REQUEST) && text.split('\n').some(line => line.trimStart().startsWith(`Loop config: runId=${runId}, `))); } catch { return false; } };
 // `args`: what the engine was launched with. `wrappers`: its agent types; `rows`: their metered workflow agents; `named`: the workflows whose Guardian names the run.
 export function workflowsNaming({ meter, args, runId }) {
   const guardType = args.guardianAgentType, wrappers = [guardType, ...args.plan.flatMap(item => [item.agentType, item.verifierAgentType])].filter(Boolean);
   const rows = (Array.isArray(meter?.subagents) ? meter.subagents : []).filter(row => row?.workflowRunId && wrappers.includes(row.agentType) && typeof row.file === 'string');
-  const names = row => { try { return userTexts(readFileSync(row.file, 'utf8')).some(text => !text.startsWith(USER_REQUEST) && text.split('\n').some(line => line.trimStart().startsWith(`Loop config: runId=${runId}, `))); } catch { return false; } };
-  return { wrappers, rows, named: [...new Set(rows.filter(row => row.agentType === guardType && names(row)).map(row => row.workflowRunId))] };
+  return { wrappers, rows, named: [...new Set(rows.filter(row => row.agentType === guardType && namesRun(row, runId)).map(row => row.workflowRunId))] };
 }
 // The engine starts its agents one after another; the workflow journal keeps that order.
 function meteredRun(meter, args, runId) {
@@ -76,21 +76,23 @@ const outputWhole = row => row.finished === true && known(row.output) && row.out
 // Whether the agent that ran a stopped call next ran to its end, as the meter reads its transcript: after two cuts in a row, the first one's is the second cut agent.
 const rerunOf = row => row.finished === true ? 'completed' : row.finished === false ? 'not-completed' : 'unknown';
 
-// The agents that made the calls, matched from the last call back: each call gets the latest agent of its type that leaves a match for the calls before it, null when there is none.
-// An agent is passed over only when it did not finish and its call ran again after it: at once, or later when a usage limit refused it before any work.
-function madeBy(expected, metered) {
-  const failed = new Set();
-  const passable = (row, at, taken) => row.finished === false && (metered[at + 1]?.agentType === row.agentType || (Boolean(row.refused) && taken.some(call => call.agentType === row.agentType)));
-  const match = (calls, agents) => {
-    if (!agents || calls > agents) return calls ? null : [];
-    const key = `${calls}/${agents}`, row = metered[agents - 1];
-    if (failed.has(key)) return null;
-    const earlier = calls && expected[calls - 1].agentType === row.agentType ? match(calls - 1, agents - 1) : null;
-    const found = earlier ? [...earlier, row] : passable(row, agents - 1, expected.slice(calls)) ? match(calls, agents - 1) : null;
-    if (!found) failed.add(key);
-    return found;
-  };
-  return match(expected.length, metered.length);
+const isRefused = row => row.finished === false && typeof row.refused?.error === 'string' && typeof row.refused.status === 'number';
+// A resumed run (resumeFromRunId) reruns the call it was stopped in with a new agent, started right after the one that never finished. Null when the agents are not the calls.
+function madeBy(expected, agents) {
+  const fits = list => list.length === expected.length && list.every((row, i) => row.agentType === expected[i].agentType);
+  const rows = fits(agents) ? agents : agents.filter((row, i) => !(row.finished === false && agents[i + 1]?.agentType === row.agentType));
+  return fits(rows) ? rows : null;
+}
+// One usage limit refuses several calls in a row, so a refused agent and its rerun can have other agents between them: when the agents as they stand are not the calls, they are matched again without the refused ones.
+function callAgents({ expected, metered, guardType, runId }) {
+  const asTheyStand = madeBy(expected, metered);
+  if (asTheyStand) return asTheyStand;
+  const rows = madeBy(expected, metered.filter(row => !isRefused(row)));
+  const ranAgain = (row, at) => metered.slice(at + 1).some(next => next.agentType === row.agentType && rows.includes(next));
+  need(rows && metered.every((row, at) => !isRefused(row) || ranAgain(row, at)), 'The metered agents are not the calls of this run, in order');
+  const stray = metered.find(row => row.agentType === guardType && !namesRun(row, runId));
+  need(!stray, `Guardian ${stray?.agentId} of the metered run does not name run ${runId}: the meter mixes agents of another run and cannot settle this one. Mark the batch: rw-batch.mjs settle --not-metered "<reason>" --instance <instance-root>`);
+  return rows;
 }
 
 // A ref id keeps the loop's plain alphabet; one journal holds one ticket, so the name only has to read.
@@ -202,10 +204,7 @@ export function settleEngineRun({ launch, close, result, meter, rules }) {
     if (k < account.attempts[i] || checkerCalled(result.results[i])) expected.push({ index: i, attempt: k, duty: 'check', agentType: plan[i].verifierAgentType });
   }
   expected.push({ index: null, attempt: null, duty: 'guard', agentType: guardType });
-  // A resumed run (resumeFromRunId) reruns the calls it was stopped in with new agents.
-  const rows = madeBy(expected, metered);
-  need(rows, 'The metered agents are not the calls of this run, in order');
-  const abandoned = metered.filter(row => !rows.includes(row));
+  const rows = callAgents({ expected, metered, guardType, runId: result.runId }), abandoned = metered.filter(row => !rows.includes(row));
 
   const findings = abandoned.map(stopped => {
     const later = metered.slice(metered.indexOf(stopped) + 1), alike = later.filter(row => row.agentType === stopped.agentType), callOf = list => expected[rows.indexOf(list.find(row => rows.includes(row)))];

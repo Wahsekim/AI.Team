@@ -283,8 +283,9 @@ test('an agent whose every answer is a usage-limit refusal is marked refused; on
   const other = (id, change) => ({ ...refusalEntry(id), ...change })
   const spent = id => ({ ...refusalEntry(id), message: { ...refusalEntry(id).message, usage: usage(0, 0, 0, 1) } })
   const named = id => ({ ...refusalEntry(id), message: { ...refusalEntry(id).message, model: 'claude-opus-5-5' } })
+  const acted = id => ({ ...refusalEntry(id), message: { ...refusalEntry(id).message, content: [{ type: 'tool_use', id: 'tu_1', name: 'Bash', input: {} }] } })
   const rows = {
-    refused: [refusalEntry('refused')], twice: [refusalEntry('twice'), { ...refusalEntry('twice'), message: { ...refusalEntry('twice').message, id: 'msg_again' } }],
+    acted: [acted('acted')], refused: [refusalEntry('refused')], twice: [refusalEntry('twice'), { ...refusalEntry('twice'), message: { ...refusalEntry('twice').message, id: 'msg_again' } }],
     workedfirst: [worked('workedfirst'), refusalEntry('workedfirst')], overloaded: [other('overloaded', { error: 'overloaded', apiErrorStatus: 529 })],
     otherstatus: [other('otherstatus', { apiErrorStatus: 500 })], unflagged: [other('unflagged', { isApiErrorMessage: false })],
     spent: [spent('spent')], named: [named('named')], plain: [worked('plain')], silent: [{ type: 'user', message: { role: 'user', content: 'x' } }],

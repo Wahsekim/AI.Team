@@ -155,12 +155,13 @@ the launch was closed with. It runs once.
    engine return reports: per dispatched ticket and attempt the exec call, then
    the check call if the engine dispatched one, and the Guardian last. When they
    are not, an agent that did not finish and is followed by an agent of the same
-   wrapper is a call stopped and run again when the run was resumed. So is one
-   that the meter marks `refused` (a usage limit refused it before any work) when
-   an agent of the same wrapper ran later. It is set
-   aside as the finding `CALL_ABANDONED`, with the ticket, duty and attempt of the
-   call run again, its agent id, its tokens, which no ticket's usage counts, and
-   `rerun`, which says whether the agent that ran the call next finished.
+   wrapper is a call stopped and run again when the run was resumed: it is set
+   aside. When that does not give the calls, the rule runs once more without the
+   agents the meter marks `refused` (a usage limit refused them before any work),
+   and those are set aside too. Each agent set aside is the finding
+   `CALL_ABANDONED`, with the ticket, duty and attempt of the call run again, its
+   agent id, its tokens, which no ticket's usage counts, and `rerun`, which says
+   whether the agent that ran the call next finished.
    Anything else is refused and nothing is written.
 2. **Briefs.** The transcript of each exec and check call must carry the frozen
    brief of its plan item (the runtime relays it with every line indented by two
