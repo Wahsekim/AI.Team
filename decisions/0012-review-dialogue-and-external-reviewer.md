@@ -860,3 +860,20 @@ fixed by the condition it stated; not confirmed again.
 finding of the first answer. It is given to the worker of a ticket that resumes
 the held work, with that finding, and to the reviewer with its own earlier
 findings (decision 14).
+
+## Note on decision 18 (2026-12-30)
+
+- **What changed.** The owner decided that a first call whose final message is
+  missing, malformed, incomplete or refused is made once more before the
+  consequence of its row applies. The retry sends the same sealed payload, with
+  no word added. A valid second answer is the review's first answer, and later
+  calls of the batch stay external. When the retry fails, for any cause, the
+  row applies as before, and the record keeps both calls and both reasons.
+- **Bound.** One retry for each run, reviewer, brief attempt and call of a split
+  review. It is on record before it is launched, so a restart never makes a
+  third call. A restart makes a retry that was due and not yet on record. This
+  is the one exception to the last sentence of decision 18.
+- **Not retried.** Every other row, a call whose process group was not shown
+  ended, a saved answer that no longer passes when it is read again, and a
+  continuation (decision 22). A first call that failed before this change is
+  not retried.

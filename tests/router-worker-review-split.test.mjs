@@ -236,13 +236,13 @@ test('a kill after the last call with a damaged answer: another reviewer routed 
   assert.equal(r.claims().at(-1).reason.code, 'final-message'); assert.equal(r.s.callsOf().length, 2);
 });
 
-test('an item for a ticket of another call is a malformed final message: in the first call the second is not launched, in the last the review goes internal', async t => {
-  const first = await routed(t, { calls: both('foreign') });
+test('an item for a ticket of another call is a malformed final message: in the first call, retried once, the second is not launched; in the last the review goes internal', async t => {
+  const first = await routed(t, { calls: both('foreign', 'foreign') });
   assert.match(wentInternal(first, await first.route(), 'final-message'), /^call 1 of 2: .*T-02/);
-  assert.equal(first.s.callsOf().length, 1);
-  const last = await routed(t, { calls: both('pass', 'foreign') });
+  assert.equal(first.s.callsOf().length, 2);
+  const last = await routed(t, { calls: [...both('pass', 'foreign'), answered(OTHER, 'foreign')] });
   assert.match(wentInternal(last, await last.route(), 'final-message'), /^call 2 of 2: .*T-01/);
-  assert.equal(last.s.callsOf().length, 2);
+  assert.equal(last.s.callsOf().length, 3);
 });
 
 const LOST = {
@@ -570,6 +570,17 @@ test('once a split review is final and archived, its schemas are removed and its
   assert.equal(externalOf(join(r.f.root, 'batches', r.open.runId, 'external.json'), r.open.runId, true, JSON.parse(r.f.read(`batches/${r.open.runId}/reviews.json`)).entries).external.problem, undefined, 'the archive alone shows both calls answered, whatever the product holds later');
   assert.deepEqual(readdirSync(join(r.f.root, 'reviews/external', r.open.runId, 'code-1')).sort(),
     ['first-p1-last.json', 'first-p1.jsonl', 'first-p1.stderr', 'first-p2-last.json', 'first-p2.jsonl', 'first-p2.stderr', 'first-parts.json']);
+});
+
+test('the schema and a left payload of a retried call are removed with the others, and the streams of both calls are kept', async t => {
+  const r = await routed(t, { calls: [answered(), { session: true, events: turn(OTHER), last: 'not JSON' }, answered(OTHER)] });
+  frozenOn(r.f, r.setting);
+  accepted(await r.route());
+  writeFileSync(reviewPaths({ instance: r.f.root, ...r.ids, part: 2, base: r.base }).retry.payload, 'left by a kill');
+  for (const entry of [r.f.resolve(), r.f.commit()]) assert.equal(entry.errors, undefined, JSON.stringify(entry.errors));
+  disposeRun(r.f.root, r.open.runId, r.base);
+  assert.deepEqual(readdirSync(join(r.f.root, 'reviews/external', r.open.runId, 'code-1')).sort(),
+    ['first-p1-last.json', 'first-p1.jsonl', 'first-p1.stderr', 'first-p2-last.json', 'first-p2.jsonl', 'first-p2.stderr', 'first-parts.json', 'retry-p2-last.json', 'retry-p2.jsonl', 'retry-p2.stderr']);
 });
 
 test('in a split review the PM accepts a kept finding of one call and an unanswered one of another, and the saved answers still give that verdict', async t => {

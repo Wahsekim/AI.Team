@@ -4,7 +4,7 @@ import { bytesDigest, digest } from '../loop/contracts.mjs';
 import { KitError } from './kit-error.mjs';
 import { RUN_ID, EXTERNAL_FILE, ARCHIVE, RECORDS, REVIEW_FILE } from './batch-files.mjs';
 import { kitReviewers } from './review-triggers.mjs';
-import { STOPPED } from './external-call-shapes.mjs';
+import { STOPPED, retriedInVain } from './external-call-shapes.mjs';
 import { routedSetting } from './external-setting.mjs';
 import { removeSnapshot } from './external-snapshot.mjs';
 import { setupPaths, setupBase } from './external-setup.mjs';
@@ -60,7 +60,8 @@ export function reviewPaths({ instance, runId, reviewer, attempt, part, base }) 
   if (!RUN_ID.test(runId ?? '') || !/^[a-z]+$/.test(reviewer ?? '') || !Number.isSafeInteger(attempt) || attempt < 1 || (part !== undefined && !(Number.isSafeInteger(part) && part > 0))) throw new KitError('A review is named by its run id, reviewer and brief attempt');
   const name = `${reviewer}-${attempt}`, root = join(instance, 'reviews', 'external', runId, name), place = join(setupPaths(instance, base).dir, 'reviews', runId, name);
   const call = (kind, file = inPart(kind, part)) => Object.freeze({ stream: join(root, `${file}.jsonl`), stderr: join(root, `${file}.stderr`), last: join(root, `${file}-last.json`), schema: join(root, `${file}-schema.json`) });
-  return Object.freeze({ root, place, snapshot: join(place, 'snapshot'), userHome: join(place, 'user-home'), tmp: join(place, 'tmp'), parts: join(root, 'first-parts.json'), secondParts: join(root, 'second-parts.json'), first: call('first'), second: call('second') });
+  return Object.freeze({ root, place, snapshot: join(place, 'snapshot'), userHome: join(place, 'user-home'), tmp: join(place, 'tmp'), parts: join(root, 'first-parts.json'), secondParts: join(root, 'second-parts.json'), first: call('first'), second: call('second'),
+    retry: Object.freeze({ ...call('retry'), payload: join(root, `${inPart('retry', part)}-payload.txt`) }) });
 }
 
 export const callOf = (instance, ids, kind) => stateOf(instance, ids.runId).calls[keyOf(ids, kind)] ?? null;
@@ -73,6 +74,12 @@ export function settleCall(instance, ids, kind, entry, failure = null) {
   const state = stateOf(instance, ids.runId), key = keyOf(ids, kind);
   const batch = state.failure ?? (failure ? { failure, reviewer: ids.reviewer, attempt: ids.attempt } : null);
   replace(instance, { ...state, failure: batch, calls: { ...state.calls, [key]: { ...state.calls[key], ...entry } } });
+}
+// The one retry of a failed first call takes its key, so that every reader of the key finds the call that counts; the failed
+// one is kept in `retryOf`. On record before anything is launched: with no result it is a stopped call, never made again.
+export function startRetry(instance, ids) {
+  const state = stateOf(instance, ids.runId), key = keyOf(ids, 'first'), { retryDue: _due, ...failed } = state.calls[key];
+  replace(instance, { ...state, calls: { ...state.calls, [key]: { retryOf: failed } } });
 }
 // The batch's first failure of decision 18 when no call and no claim is written with it.
 export function failBatch(instance, { runId, reviewer, attempt }, failure) {
@@ -114,10 +121,10 @@ export const discard = files => { for (const path of Object.values(files)) try {
 // A recorded call: its result, or, when the kit stopped before settling it, the stopped disposition made durable first.
 // Its files are then deleted unread; a crash before the deletion is finished by the next entry.
 export function earlierResult({ instance, ids, kind, earlier }) {
-  const stopped = STOPPED[kind];
-  if (!earlier.result) settleCall(instance, ids, kind, { result: stopped.result, stopped: true }, stopped.failure);
-  if (earlier.stopped || !earlier.result) discard(reviewPaths({ instance, ...ids })[kind]);
-  return earlier.result ?? stopped.result;
+  const { result, failure } = earlier.retryOf ? { result: retriedInVain(earlier.retryOf.result, STOPPED.first.result), failure: earlier.retryOf.result.failure } : STOPPED[kind];
+  if (!earlier.result) settleCall(instance, ids, kind, { result, stopped: true }, failure);
+  if (earlier.stopped || !earlier.result) discard(reviewPaths({ instance, ...ids })[earlier.retryOf ? 'retry' : kind]);
+  return earlier.result ?? result;
 }
 const CALL_KEY = /^([a-z]+)-([1-9]\d*)-(first|second)(?:-p([1-9]\d*))?$/;
 const callsIn = state => Object.entries(state?.calls ?? {}).flatMap(([key, call]) => {
@@ -144,10 +151,14 @@ export function unclaimedCalls(instance, { runId, reviewer }) {
   return [...launched].filter(attempt => !state.claims?.[claimKey({ reviewer, attempt })]?.length).sort((a, b) => a - b);
 }
 
-// Under the lease, before a routed brief: a call the kit stopped before settling it is settled as stopped.
+// Under the lease, before a routed brief: a call the kit stopped before settling it is settled as stopped, and a payload kept
+// for a retry that is no longer due, or never was on record, is removed.
 export function settleStopped(instance, runId) {
-  for (const { reviewer, attempt, kind, part, call } of callsIn(stored(instance, runId).state))
-    if (!call.result || call.stopped) earlierResult({ instance, ids: { runId, reviewer, attempt, part }, kind, earlier: call });
+  for (const { reviewer, attempt, kind, part, call } of callsIn(stored(instance, runId).state)) {
+    const ids = { runId, reviewer, attempt, part };
+    if (!call.result || call.stopped) earlierResult({ instance, ids, kind, earlier: call });
+    if (kind === 'first' && !call.retryDue) discard([reviewPaths({ instance, ...ids }).retry.payload]);
+  }
 }
 
 const isDir = path => lstatSync(path, { throwIfNoEntry: false })?.isDirectory() === true;
@@ -197,8 +208,8 @@ export function disposeRun(instance, runId, testOnlyBase) {
     let paths, dir;
     try { paths = reviewPaths({ instance, runId, reviewer, attempt: Number(attempt), base }); dir = setupPaths(instance, base).dir; } catch { continue; }
     disposePlace(paths, dir);
-    const parts = callsIn(state).filter(entry => entry.part && entry.reviewer === reviewer && entry.attempt === Number(attempt));
-    if (teamSide && isDir(paths.root)) discard([paths.first.schema, paths.second.schema, ...parts.map(({ part, kind }) => reviewPaths({ instance, runId, reviewer, attempt: Number(attempt), part, base })[kind].schema)]);
+    const parts = callsIn(state).filter(entry => entry.part && entry.reviewer === reviewer && entry.attempt === Number(attempt)).map(({ part }) => reviewPaths({ instance, runId, reviewer, attempt: Number(attempt), part, base }));
+    if (teamSide && isDir(paths.root)) discard([paths, ...parts].flatMap(({ first, second, retry }) => [first.schema, second.schema, retry.schema, retry.payload]));
   }
   return skipped;
 }

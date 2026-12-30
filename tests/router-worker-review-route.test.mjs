@@ -317,14 +317,14 @@ test('an internal claim an earlier kit recorded with the whole row is printed as
 });
 
 test('a report the validator refuses falls back internal with both internal attempts left', async t => {
-  const r = await routed(t, { calls: [answered('refused')] }), done = await r.route('security');
+  const r = await routed(t, { calls: [answered('refused'), answered('refused')] }), done = await r.route('security');
   internalBrief(done); assert.equal(r.claims('security').at(-1).reason.code, 'final-message');
   assert.equal(verdictsOf(r.f.root, r.open.runId).length, 0, 'the external answer is no attempt of the internal reviewer');
   assert.equal(r.f.judge('security', transcriptOf(r.f, done, { report: { ...reportOf(done), items: [] } })).outcome, 'refused');
   const retry = await r.route('security');
   internalBrief(retry, 2); assert.equal(r.claims('security', 2).at(-1).reason.code, 'final-message');
   assert.equal(r.f.judge('security', transcriptOf(r.f, retry)).outcome, 'accepted');
-  assert.equal(r.s.callsOf().length, 1);
+  assert.equal(r.s.callsOf().length, 2);
 });
 
 test('the fallback of a report that left every rule of a ticket unchecked names the rules', async t => {
@@ -757,13 +757,13 @@ test('a required link the capped diff omits is bound by its raw target: retarget
 });
 
 test('an answer that does not list a required file as read is settled as an invalid final message: after a kill, Architect routed first is internal', async t => {
-  const r = await routed(t, { batch: capped, calls: [answered('flagged-only'), answered()] });
-  // The fourth write of the state settles the call.
-  assert.equal(await killed(t, r, { file: EXTERNAL_FILE, when: 'after', nth: 4 }).ended, 'SIGKILL');
+  const r = await routed(t, { batch: capped, calls: [answered('flagged-only'), answered('flagged-only'), answered()] });
+  // The seventh write of the state settles the retry.
+  assert.equal(await killed(t, r, { file: EXTERNAL_FILE, when: 'after', nth: 7 }).ended, 'SIGKILL');
   assert.deepEqual([r.state().calls['security-1-first'].result.outcome, r.state().failure?.failure], ['internal', 'final-message']);
   const next = await r.route('architect', { tickets: ['US-01'] });
   internalBrief(next); assert.equal(r.claims('architect').at(-1).reason.code, 'batch-failure');
-  assert.equal(r.state().failure.failure, 'final-message'); assert.equal(r.s.callsOf().length, 1);
+  assert.equal(r.state().failure.failure, 'final-message'); assert.equal(r.s.callsOf().length, 2);
 });
 
 test('a claim whose route or provider is not a string is refused, though it names a known pair once coerced', async t => {

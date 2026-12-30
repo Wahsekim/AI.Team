@@ -12,7 +12,7 @@ import { SMOKE_DIR, VERSION, COMMIT } from './smoke-evidence.mjs';
 import { monitoringOf, MEANING } from './monitoring.mjs';
 import { RULE_FILES, lackingRules } from './worker-rules.mjs';
 import { routedSetting } from './external-setting.mjs';
-import { NO_USAGE, USAGE_COUNTS, UNAVAILABLE } from './external-call-shapes.mjs';
+import { NO_USAGE, USAGE_COUNTS, UNAVAILABLE, launchesOf } from './external-call-shapes.mjs';
 
 // Judges an archived smoke batch from its records and the reviewers' transcripts, and writes smoke/<run id>.json. The
 // evidence it returns is built only from values whose shape is checked here, so it can go into the public kit.
@@ -66,7 +66,7 @@ const fallbacksOf = (external, reviewer) => Object.entries(external?.claims ?? {
   .filter(claim => claim?.route !== 'external').map(claim => `${claim?.reason?.code ?? 'no reason'} (${claim?.reason?.row ?? 'no row'})`);
 // A reviewer's external usage over its calls, in the provider's unit; a sum is unavailable when any part is.
 function externalTokens(external, reviewer) {
-  const usages = Object.entries(external?.calls ?? {}).filter(([key]) => key.startsWith(`${reviewer}-`)).map(([, call]) => call?.result?.usage);
+  const usages = Object.entries(external?.calls ?? {}).filter(([key]) => key.startsWith(`${reviewer}-`)).flatMap(([, call]) => launchesOf(call)).map(call => call?.result?.usage);
   const sum = name => usages.every(usage => count(usage?.[name]) !== null) ? usages.reduce((total, usage) => total + usage[name], 0) : UNAVAILABLE;
   return { unit: NO_USAGE.unit, input: sum('input'), output: sum('output') };
 }

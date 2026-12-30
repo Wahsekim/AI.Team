@@ -389,6 +389,12 @@ test('A smoke whose routed review fell back fails routed-<r> and names the reaso
   assert.ok(!('external' in verified.evidence.tokens) || Object.keys(verified.evidence.tokens.external).length === 0);
 });
 
+test('A smoke whose external review was retried once verifies, with the usage of both calls', async t => {
+  const { verify } = await externalSmoke(t, { calls: [{ session: true, events: turn(), last: 'not JSON' }, answered(turn(OTHER))], roles: ['security'] }), verified = verify();
+  assert.match(reasonOf(verified, 'external-security'), /^answered by codex/);
+  assert.deepEqual(verified.evidence.tokens.external, { security: { unit: 'codex-tokens', input: 2400, output: 900 } });
+});
+
 test('A smoke whose stream was changed fails external-<r>, as does a missing manifest, a first call not answered and an absent usage', async t => {
   const { f, open, paths, verify } = await externalSmoke(t, { roles: ['security'] }), file = join(f.root, 'batches', open.runId, 'external.json'), kept = readFileSync(file, 'utf8');
   assert.deepEqual(failed(verify()), []);

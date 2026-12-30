@@ -12,7 +12,7 @@ import { proposedTokens } from './batch-limits.mjs';
 import { recordedCalls, splitIn } from './external-call-state.mjs';
 import { firstProblem, secondProblem } from './review-split.mjs';
 import { routedSetting } from './external-setting.mjs';
-import { UNAVAILABLE, NO_USAGE, USAGE_COUNTS } from './external-call-shapes.mjs';
+import { UNAVAILABLE, NO_USAGE, USAGE_COUNTS, launchesOf } from './external-call-shapes.mjs';
 import { upkeepOf } from './upkeep.mjs';
 import { signalsTrigger } from './signals.mjs';
 import { signalsAtSettle } from './settle-signals.mjs';
@@ -137,7 +137,7 @@ function reviewCalls({ batch, after, kept, cancelled, meter, claims = {} }) {
   return { reviews, findings };
 }
 // ADR 0012, decision 23: each external call of the batch with its own usage in the provider's unit, a count or unavailable;
-// a call the kit stopped is listed as stopped. Read only for a batch frozen with routing on, and absent when it recorded no
+// a call the kit stopped is listed as stopped, and a retried first call before its retry. Read only for a batch frozen with routing on, and absent when it recorded no
 // claim; `problem` when the file cannot be read, or, with `incomplete`, when a verdict the external reviewer gave has no answered first call there, or
 // when the saved answers of a split review no longer give its verdicts. `reviews`: the state of each review, as reviews.json keeps it.
 export function externalOf(path, runId, routed, verdicts, reviews = {}) {
@@ -160,7 +160,7 @@ export function externalOf(path, runId, routed, verdicts, reviews = {}) {
   if (lacking.length) return { external: { problem: `${basename(path)} ${[...(missing.length ? [`holds no answered first call of ${missing.join(', ')}, whose verdict the external reviewer gave`] : []), ...causes].join('; ')}`, incomplete: true }, claims: {} };
   if (!read.calls.length && !Object.keys(read.state.claims ?? {}).length) return { external: null, claims: {} };
   const count = value => (Number.isSafeInteger(value) && value >= 0 ? value : UNAVAILABLE);
-  return { claims: read.state.claims ?? {}, external: { failure: read.state.failure, calls: read.calls.map(({ reviewer, attempt, kind, part, call }) => {
+  return { claims: read.state.claims ?? {}, external: { failure: read.state.failure, calls: read.calls.flatMap(({ call, ...entry }) => launchesOf(call).map(launch => ({ ...entry, call: launch }))).map(({ reviewer, attempt, kind, part, call }) => {
     const stopped = call.stopped === true || !call.result, usage = stopped ? {} : call.result.usage ?? {};
     return { reviewer, attempt, call: kind, ...(part ? { part } : {}), outcome: stopped ? 'stopped' : call.result.outcome, usage: { unit: NO_USAGE.unit, ...Object.fromEntries(USAGE_COUNTS.map(name => [name, count(usage[name])])) } };
   }) } };

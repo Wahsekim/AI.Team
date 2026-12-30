@@ -300,7 +300,8 @@ of its setting. Any other batch does not route: `review-brief`, `review` and
   Then the one first call runs for up to the frozen `timeoutSeconds` (900 by default, up
   to 3600). A report whose `filesRead` does not list as read every path the
   payload holds whole is an invalid final message (decision 21), refused by
-  the call's validator: the call is settled as `final-message`, and the
+  the call's validator: the call fails as `final-message`, and is made once
+  more (next item). When the retry fails too, the
   same write makes the batch's later calls internal, also after a kill
   before the fallback claim. A report refused only because every rule of a
   ticket is not checked (`REVIEW_ALL_NOT_CHECKED` as its only refusal code) is
@@ -312,6 +313,27 @@ of its setting. Any other batch does not route: `review-brief`, `review` and
   as its transcript the bytes of the call's event stream the adapter judged
   (their length and digest are recorded when the call is settled), and
   printed as `review` prints one.
+- **One retry of an unusable answer** (ADR 0012, note of 2026-12-30). A first
+  call that fails as `final-message` is made once more, with the same bytes and
+  its own `timeoutSeconds`: the event stream was incomplete, or the final
+  message was missing, not JSON or refused. No other class is retried, and
+  neither is a call whose process group was not shown ended. A valid second
+  answer counts as the first call's would. When the retry fails, for any class,
+  the review goes internal as `final-message` with both reasons.
+  - The retry takes the key of the first call in `rw-batch-external.json`, and
+    `retryOf` keeps the failed call. Its files are named `retry`. The usage of
+    both calls is counted, and the settlement lists both.
+  - Until the retry is on record the call holds `retryDue`, and the payload is
+    kept beside the call's files. The next `review-brief` after a kill there
+    makes the retry. It does not when the payload is not the one the sealed
+    manifest names, when the snapshot changed, or when the platform has no
+    reviewer profile. It also does not when another call failed meanwhile in a
+    class that sends the later calls of the batch internal. A failure as
+    `context` or `not-checked` leaves the retry due. A kill after the retry was
+    recorded makes no third call.
+  - In a split review only the failed call is made again. After a kill it is
+    made only when every other call had answered and its saved answer still
+    passes.
 - **A `code` review in several calls** (`src/router-worker/review-split.mjs`; ADR
   0011 and ADR 0012, amendments of 2026-12-25). When the whole payload of a
   `code` review of two or more tickets is over `maxPromptBytes`, and that is its
@@ -401,10 +423,10 @@ of its setting. Any other batch does not route: `review-brief`, `review` and
   external as a background command and waits for its end: a foreground
   command of the PM's harness is stopped sooner. Stopping it is not a retry:
   the next `review-brief` finds the claim, settles the call as stopped
-  (`timeout`) and prints the internal brief. It never launches a second
-  first call for the same brief.
+  (`timeout`) and prints the internal brief. It launches no other first call
+  for the same brief but a retry still due.
 - **A second `review-brief`** completes what the latest brief's claim left
-  and launches nothing: an internal claim prints its brief again; an
+  and launches nothing but a retry still due: an internal claim prints its brief again; an
   external claim with no call is superseded as `UNCERTAIN`; a settled call
   is judged or superseded. A `--ticket` that brief does not hold is refused,
   also with `--dispatch`. A brief killed before its claim is never
