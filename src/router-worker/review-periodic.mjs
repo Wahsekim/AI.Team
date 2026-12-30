@@ -20,7 +20,7 @@ import { renderScan, deriveScan, scanSaid } from './scan.mjs';
 import { decisionsOf, deliveredOf } from './scan-decisions.mjs';
 import { isSmoke } from './smoke-verify.mjs';
 import { isSmokeNote } from './smoke-plan.mjs';
-import { LEDGER, BRIEF_FILE, need, exists, readJSON, sealed, linesOf, briefsOf, append, completeLedger } from './review-periodic-records.mjs';
+import { LEDGER, BRIEF_FILE, need, exists, readJSON, sealed, linesOf, briefsOf, append, completeLedger, contextWords } from './review-periodic-records.mjs';
 import { waitingText, nextText, batchOpenText } from './review-waiting.mjs';
 import { onBranch } from './review-outside-kept.mjs';
 import { deliveryOf } from './batch-deliver.mjs';
@@ -437,7 +437,7 @@ function record(kind, { instance, review, id, kept, brief }, reviewer, judged, m
     reportDigest: judged.reportDigest ?? null, tokens, authorizedTokens, overrun: tokens === null || authorizedTokens === null ? null : tokens > authorizedTokens, findings,
     ...(kind === KINDS.outside ? { passed, ...(brief.triggers ? { triggers: brief.triggers, reviewList: brief.reviewList } : {}) } : {}),
     ...(kind.derive ? (outcome === 'accepted' ? judged.scan : { result: null, candidates: [] }) : {}), at };
-  const codes = judged.refusals.map(item => item.code).join(', '), cost = tokens === null ? '' : `; ${tokens} token(s) of ${authorizedTokens ?? 'no'} authorized${line.overrun ? ', over' : ''}`;
+  const codes = judged.refusals.map(item => item.code).join(', '), cost = tokens === null ? '' : `; ${tokens} token(s) of ${authorizedTokens ?? 'no'} authorized${line.overrun ? ', over' : ''}${contextWords(row)}`;
   const recorded = append(instance, kind, line, { accepted: kind.said ? `ACCEPTED (attempt ${line.attempt}): ${kind.said(line)}${cost}; nothing is held` : `ACCEPTED (attempt ${line.attempt}): ${brief.tickets.length} ${kind.noun} reviewed, ${findings.length ? `${findings.length} finding(s) for the PM to file as tickets: ${findings.map(item => `${item.ticket} ${item.verdict}${item.fails.length ? ` (${item.fails.join(', ')})` : ''}`).join(', ')}` : 'no finding'}${cost}; nothing is held`,
     refused: `REFUSED (attempt ${line.attempt}): ${codes}${cost}`,
     'not-obtained': `NOT OBTAINED (attempt ${line.attempt}): ${codes}${cost}; reported to the owner; the next batch is not stopped` }[outcome]);

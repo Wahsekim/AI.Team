@@ -15,10 +15,14 @@
 //   <sessionId>/subagents/workflows/wf_*/agent-*.jsonl   engine-run agents
 //
 // Which column goes into lifecycle `Tokens:`: harness_eq = input +
-// cache_creation. Calibrated 2026-11-05 against 140 Agent-tool completion
-// notices (<subagent_tokens>): single-run agents match at median ratio 1.008;
-// cache reads and output are NOT in the harness figure, so `total` (all four
-// classes) is a cost view only and must never be written into `Tokens:`.
+// cache_creation, summed over the agent's turns: what was written, without
+// cache reads and output. The harness's completion notice (<subagent_tokens>)
+// is another quantity: the context of the agent's last turn, all four classes,
+// which is `lastContext` here (median ratio to the notice 1.00 over 715 agents).
+// The two agree closely only while the prompt cache holds: each lapse writes the
+// whole context again and harness_eq counts it again (median ratio to the notice
+// 0.94 without a rebuild, 1.97 with one). `total` (all four classes, summed) is
+// a cost view only and must never be written into `Tokens:`.
 //
 // Rules: assistant entries are summed over the four token classes and
 // deduplicated by message.id (fallback requestId), keeping the max of each
@@ -36,7 +40,11 @@
 // error, or a refusal after an answer, is not marked.
 //
 // A turn is one unique message id (uniqueMessages); firstTurn is the first id's
-// four classes, null when there is none. toolCalls counts tool_use blocks by
+// four classes, null when there is none. lastContext and cacheRebuilds leave out
+// turns whose usage is all zero (a refusal, an API error). cacheRebuilds counts
+// the turns whose cache read is under half of the prompt of the turn before
+// (input + cache_creation + cache_read; its output was not yet cached); the
+// first turn has none before it and never counts. toolCalls counts tool_use blocks by
 // name, deduplicated by block id; an MCP tool counts under `mcp__<server>`.
 // --by-type prints, per agent type: calls, turns, first-turn harness_eq and
 // tool calls, in total and per call.
@@ -104,6 +112,16 @@ function countTools(content, key, seen, counts) {
   })
 }
 
+const promptOf = ([input, cacheCreate, cacheRead]) => input + cacheCreate + cacheRead
+
+function contextOf(turns) {
+  const used = turns.filter(turn => turn.some(Boolean))
+  return {
+    lastContext: (used.at(-1) ?? []).reduce((a, n) => a + n, 0),
+    cacheRebuilds: used.filter(([, , cacheRead], i) => i > 0 && cacheRead * 2 < promptOf(used[i - 1])).length,
+  }
+}
+
 function sumAssistant(file, entries) {
   // Per message id keep the MAX of each field: streamed entries repeat the id
   // and the first chunk sometimes under-reports output_tokens (corpus check
@@ -140,6 +158,7 @@ function sumAssistant(file, entries) {
     uniqueMessages: byKey.size,
     harnessEq: t.input + t.cacheCreate,
     total: t.input + t.cacheCreate + t.cacheRead + t.output,
+    ...contextOf([...byKey.values()]),
     firstTurn: first ? Object.fromEntries(CLASSES.map((c, i) => [c, first[i]])) : null,
     toolCalls,
     models: [...models],
