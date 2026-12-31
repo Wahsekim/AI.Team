@@ -33,6 +33,7 @@ the kit does not cover. The runbook sends you to a section here by its title.
 - <a id="review-dialogue"></a>[Review dialogue](reference/review-verdict.md#review-dialogue)
 - <a id="resolve"></a>[Resolve](reference/review-verdict.md#resolve)
 - <a id="periodic-review"></a>[Periodic review](reference/other-reviews.md#periodic-review)
+- <a id="a-review-in-parts"></a>[A review in parts](reference/other-reviews.md#a-review-in-parts)
 - <a id="deepening-scan"></a>[Deepening scan](reference/other-reviews.md#deepening-scan)
 - <a id="outside-review"></a>[Outside review](reference/other-reviews.md#outside-review)
 - <a id="the-external-reviewer-setting"></a>[The external-reviewer setting](reference/other-reviews.md#the-external-reviewer-setting)

@@ -26,7 +26,7 @@ import { deliveryOf as deliveryRecord, DELIVERY_FILE, STATES } from '../router-w
 import { FINDINGS_FILE, readFindings } from '../findings/record.mjs'
 import { firstScreen } from './first-screen.mjs'
 import { externalOfBatch } from './external.mjs'
-import { yieldRows } from './review-yield.mjs'
+import { yieldRows, reviewsInParts } from './review-yield.mjs'
 import { firstScreenSection } from './render-first-screen.mjs'
 import { reviewYieldBlock } from './render-review-yield.mjs'
 
@@ -405,7 +405,7 @@ function attendedWork(inst) {
   return derived({ afterBatch: last !== -1, entries }, `${LIFECYCLE_FILE}: ## [NNN] entries after the last ### BATCH header`)
 }
 
-const drawnReviews = (runs, lines, decided) => reviewYieldBlock({ rows: yieldRows({ runs, lines, decided }), problems: [] })
+const drawnReviews = (runs, lines, decided) => reviewYieldBlock({ rows: yieldRows({ runs, lines, decided }), inParts: reviewsInParts(lines), problems: [] })
 
 // One archived run's reviews; none for a run without any, and for a smoke, which tests the kit.
 function reviewedRun(inst, archived, report) {
@@ -433,6 +433,7 @@ function readReviewYield(inst, report) {
   const between = linesByKind(inst).map(found => (found.problem ? found : contain(report, found.file, () => { for (const line of found.lines) drawnReviews([], [{ ...line, at: '' }, line], decided); drawnReviews([], [...lines, ...found.lines], decided); lines.push(...found.lines); return found }, problem => ({ file: found.file, problem }))))
   return {
     rows: yieldRows({ runs: runs.filter(run => !run.problem), lines, decided }),
+    inParts: reviewsInParts(lines),
     problems: [...runs.filter(run => run.problem).map(run => run.problem), ...between.filter(found => found.problem).map(found => found.file), ...(decided ? [] : [DECISIONS_FILE]), ...(concerns ? [] : [CONCERNS_FILE])],
     concerns: concerns ?? [],
   }
@@ -492,7 +493,7 @@ export function collect(inst, opts = {}) {
     history: unshown ? withProblem(history, rec.folder, unshown) : history,
     instanceTokens: mode === 'router-worker' ? instanceTokens(settlements) : unavailable(modeProblem ?? 'no Router/Worker team is installed, so no batch is settled'),
     firstScreen: figured.problem ? figured : readOr(() => readFirstScreen(archived, figured.leftOut, { archive: figured.runs, findings: readOr(() => readFindings(inst), FINDINGS_FILE), todos: readOr(() => readRecord(inst), TODO_FILE) }), 'the archive'),
-    reviewYield: mode === 'router-worker' ? readReviewYield(inst, report) : { rows: [], problems: [] },
+    reviewYield: mode === 'router-worker' ? readReviewYield(inst, report) : { rows: [], inParts: [], problems: [] },
     attended: attendedWork(inst),
     todos: readTodos(inst),
     escalations: escalationTodos(inst),

@@ -23,7 +23,8 @@ one that named every reviewer of its list.
   and the commits made outside the kit (see [Outside review](#outside-review)),
   whose commit no final periodic line of that reviewer counted. Each commit is
   counted once. A final line is `accepted`, `not-obtained` or
-  `nothing-to-review`. A refused attempt counts nothing.
+  `nothing-to-review`. A refused attempt counts nothing. A review in parts is
+  counted when its last part has one ([A review in parts](#a-review-in-parts)).
 - **Due.** `before` refuses with `PERIODIC_REVIEW_DUE` while any reviewer's count
   is at the interval or above, and names the commands. A smoke batch is exempt.
   It checks this after the
@@ -128,12 +129,93 @@ findings: [{ticket, shas, verdict, fails, finding, fix?, control?}], at,
 digest}`. A line changed by hand refuses `before` and
 the periodic commands. A last line that a write did not finish refuses them
 too, and the refusal names the recovery: remove that line, and the review it
-was recording becomes due again.
+was recording becomes due again. A ledger that is there and cannot be read
+(`periodic.jsonl` or `outside.jsonl`, from which the count is derived) refuses
+`before` and is named; an unreadable `periodic.jsonl` also refuses
+`periodic-brief` and `periodic`. Only an absent ledger is an empty one. An
+unreadable `scan.jsonl` refuses the scan commands and holds no batch.
 The brief is kept, sealed per attempt, in `rw-periodic-review-<reviewer>.json`:
 `{id, reviewer, wrapper, attempt, briefDigest, madeAt, interval, intervalSource, counted,
 tickets: [{id, runs, shas, changedPaths, flaggedFiles, content, links}], ruleIds,
 adrs, retryReason?}`. The ledger gets one `PERIODIC REVIEW <id> <reviewer>`
 line per judgment.
+
+### A review in parts
+
+One reviewer call has room for so much material. When the files a periodic
+review has to open are over that room, the kit makes the review in parts. A
+ticket is never divided. A review that fits is one brief, made and judged as
+above, and nothing says parts.
+
+- **Why.** Measured on a deployed instance, over four periodic reviews at
+  interval 50: one call read 40 to 49 tickets and spent 0.7 to 1.27 million
+  tokens against an authorization of 386,000. Its context was cut back three
+  times, each time from between 235,000 and 320,000 tokens to about 100,000. What the
+  reviewer read first was no longer in its context when it wrote its verdict,
+  and every evidence rule still passed.
+- **Estimate of a part.** 0.3 tokens for each byte of text the reading rule asks
+  to open (300,000 tokens per megabyte of ranged Reads), 5,000 tokens for each
+  media file, and the part's brief, as it is written, at 4 bytes per token. A path that
+  several tickets of the part changed counts once. A file that is not opened
+  counts nothing.
+- **Cap.** The smaller of half of `authorizationPerReviewerCall` and 150,000
+  tokens. Both numbers below are constants of the kit
+  (`src/router-worker/review-periodic-parts.mjs`), and no setting changes them.
+  - 150,000 comes from deployed measurements: it leaves room for the turns of
+    the call below the 235,000 tokens at which the first context was cut back.
+  - 5,000 per media file is a provisional estimate, not measured, to be
+    calibrated.
+- **Packing.** The tickets are taken in commit order. Each goes to the part where
+  it adds least among those it fits in, and opens a new part when it fits in
+  none. A single ticket over the cap is a part of its own, flagged `oversized`.
+  One reviewer still reads it whole. A review of one such ticket is a plan of one
+  part, sealed, briefed and judged as any other part. When the authorization is so
+  small that the fixed text of a brief is over the cap, each ticket is an
+  oversized part.
+- **The plan is sealed once.** The first `periodic-brief` of the review appends a
+  line with outcome `planned` to `reviews/periodic.jsonl`: `{..., outcome:
+  "planned", briefAttempt: null, interval, intervalSource, authorization, cap,
+  parts: [{number, counted: [sha], scope: [{ticket, runs, shas, changedPaths}],
+  estimate, oversized?}], excluded: [sha], digest}`. `excluded` holds the counted
+  commits that no part reads: those R's triggered or outside review passed, and
+  those that change no file. The line's digest names the plan. The line judges
+  nothing and counts nothing.
+- **Count and due.** The commits of a plan are counted together, once each part
+  has an outcome. Until then R is due, whatever the interval or the number of
+  commits has become, and also after an `abort`. `before` says that the review is
+  unfinished and how many parts are left. This is read from the lines. No flag
+  is stored.
+- **Commands.** `periodic-brief --reviewer R` writes one brief for each part with
+  no outcome and no dispatch to judge, prints the list of parts (tickets,
+  estimate, oversized) and one prompt per part. Dispatch each prompt to a new
+  reviewer. The parts of one reviewer may run together. Judge each with
+  `periodic --reviewer R --part <k> ...`, or `periodic --no-answer "<reason>"
+  --reviewer R --part <k>`. Without `--part`, with an unknown one, or with one
+  that has an outcome, the command refuses and prints the parts with their state.
+  A transcript that carries the brief of another part, by its heading or its
+  file, is refused before anything is recorded. No attempt is used, and the
+  refusal names the part it belongs to and the command that judges it.
+- **Taking a review up again.** `periodic-brief` uses the unfinished plan, under
+  the open period id or a new one. It applies the reading rule to the sealed
+  paths as they stand now and estimates the part again. A part that grew over the
+  cap is flagged and is not divided. A commit that no branch reaches any more
+  keeps its sealed paths. Commits made since the plan wait for the next review.
+- **Names of a call.** The briefs of one reviewer under one period id are
+  numbered together: part 2 may have `R-2.md` and, after a refusal, `R-4.md`. The
+  ledger line prints that number as the attempt, `(part 2 of 3, attempt 4)`, and
+  the lifecycle entry uses it. In the line, `briefAttempt` is that number,
+  `attempt` counts the attempts at the part, across period ids, and `part` is
+  `{number, of, plan}`.
+- **Not obtained.** Two failed attempts at a part make that part `not-obtained`.
+  The other parts go on and no batch is stopped. The ledger and the end of the
+  review name the tickets that no accepted part covered.
+- **Cost.** Each dispatch is one call, compared with the authorization frozen in
+  the plan. The dashboard counts the dispatches and shows the total of each review
+  in parts.
+- **Known loss.** A part does not see the tickets of another part. Two changes in
+  different parts that share no file and together make a dependency cycle are not
+  seen. The [deepening scan](#deepening-scan) does not cover this: it looks for
+  modules to deepen and leaves departures from the architecture out.
 
 ## Deepening scan
 

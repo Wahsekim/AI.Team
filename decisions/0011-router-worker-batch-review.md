@@ -676,3 +676,20 @@ Two bounds replace what the narrower rule no longer stops:
 
 What a review escalation blocks and how it is lifted do not change, nor does decision
 17 or the rule for one rejection and one review not obtained.
+
+## Amendment of 2026-12-31: a periodic review over one call's room is made in parts
+
+Status: Accepted. The owner decided on 2026-12-31.
+
+Decision 7 has Security and Architect each read once what was committed since
+their last periodic review. On a deployed instance one call read 40 to 49 tickets
+and its context was cut back three times, so what it read first was gone when it
+wrote its verdict. A periodic review whose material is over one call's room is
+now made in parts, one call per part, each under the same evidence rules. The
+review is over, and its commits are counted, once each part has an outcome.
+Until then the reviewer stays due.
+
+What a reviewer is given to read, the interval and the authorization per call do
+not change. A part does not see the tickets of another part, and no call is made
+over all the parts. The parts, their cap and this loss are in
+`docs/design/router-worker/reference/other-reviews.md`, "A review in parts".
