@@ -12,10 +12,10 @@ import { guards } from './path-grants.mjs';
 import { intact, Refusal } from './batch-record.mjs';
 import { loadReview, flagPaths, triggerChanges, KIT_REVIEW } from './review-triggers.mjs';
 import { rosterWrapper } from './switch.mjs';
-import { finalOf, evidenceOf, derive, said, projectsOf, judgeFirst, changedSince, madeBefore, briefFileOf, AS_NEW } from './review-judge.mjs';
+import { finalOf, evidenceOf, derive, said, projectsOf, judgeFirst, changedSince, madeBefore, briefFileOf, dispatchOf, AS_NEW } from './review-judge.mjs';
 import { protocolOf, wrapperReading } from './review-brief.mjs';
 import { heading, render, patchesOf, filesOf, ticketsOf, pinned, materialOf, sealedTickets } from './review-periodic-brief.mjs';
-import { partition, estimateOf, leftOf, unfinishedPlan, countedBy, overIn, refusedOf, uncoveredOf, partStates, partWaits, namedPart, planLine, listingOf } from './review-periodic-parts.mjs';
+import { partition, estimateOf, capOf, partsSaid, refuseSibling, leftOf, unfinishedPlan, countedBy, overIn, refusedOf, uncoveredOf, partStates, partWaits, namedPart, planLine, listingOf } from './review-periodic-parts.mjs';
 import { renderScan, deriveScan, scanSaid } from './scan.mjs';
 import { decisionsOf, deliveredOf } from './scan-decisions.mjs';
 import { isSmoke } from './smoke-verify.mjs';
@@ -191,7 +191,7 @@ export function periodicDue({ instance, reviewers, kit = KIT }) {
     return { reviewer, pending: pendingOf(committed, kept, reviewer).length, ...(plan ? { unfinished: { left: leftOf(kept, plan).length, of: plan.parts.length } } : {}) };
   }).filter(entry => entry.unfinished || entry.pending >= interval.value) };
 }
-export const periodicDueReason = ({ interval, due }) => `A periodic review is due, every ${interval.value} committed tickets (${interval.note}; ADR 0011, decision 7): ${due.map(entry => entry.unfinished ? `${entry.reviewer} (its review in ${entry.unfinished.of} parts is unfinished: ${entry.unfinished.left} left)` : `${entry.reviewer} (${entry.pending} committed tickets since its last)`).join(', ')}. No batch but a smoke opens until each is recorded: ${COMMANDS}${due.some(entry => entry.unfinished) ? '; a review in parts is briefed for the parts left, and each is judged with --part <k>' : ''}. A review not obtained twice is recorded, reported to the owner, and stops nothing`;
+export const periodicDueReason = ({ interval, due }) => `A periodic review is due, every ${interval.value} committed tickets (${interval.note}; ADR 0011, decision 7): ${due.map(entry => entry.unfinished ? `${entry.reviewer} (its review in ${partsSaid(entry.unfinished.of)} is unfinished: ${entry.unfinished.left} left)` : `${entry.reviewer} (${entry.pending} committed tickets since its last)`).join(', ')}. No batch but a smoke opens until each is recorded: ${COMMANDS}${due.some(entry => entry.unfinished) ? '; a review in parts is briefed for the parts left, and each is judged with --part <k>' : ''}. A review not obtained twice is recorded, reported to the owner, and stops nothing`;
 
 // The team between batches, the reviewer, and the review of this kind open in the boundary, if any.
 function periodOf({ teamRoot, instanceRoot, reviewer }, kind) {
@@ -368,13 +368,16 @@ function briefOf(kind, { teamRoot, instanceRoot, reviewer }, named = [], recordO
     const diff = kind === KINDS.outside ? patchesOf(product, tickets.flatMap(item => item.shas.map(sha => ({ id: item.id, sha, paths: changedOf(sha) })))) : null;
     // Read before the boundary opens: a refusal here leaves no review open.
     const context = kind.contextOf?.(instance) ?? {};
-    if (kind.inParts && tickets.length > 1) {
-      const authorization = authorizationOf(instance), most = tickets.length;
-      const { cap, parts } = partition({ ...materialOf(askedOf(kind, given, { wrapper: period.wrappers[reviewer], attempt: briefs.length + most, tickets, interval, part: { number: most, of: most } })), authorization });
-      if (parts.length > 1) return partBriefs(kind, { ...given, wrapper: openReview(given) }, append(instance, kind, ...planLine(kind, given, { counted, tickets, interval, intervalSource, authorization, cap, parts })));
+    const retryReason = reasonOf(triedOf(kept, reviewer, { counted }).at(-1));
+    const asked = askedOf(kind, given, { wrapper: period.wrappers[reviewer], attempt: briefs.length + 1, tickets, diff, interval, retryReason, context });
+    if (kind.inParts) {
+      const authorization = authorizationOf(instance), material = materialOf(asked);
+      if (estimateOf(material.tickets, material.briefBytes) > capOf(authorization)) {
+        const { cap, parts } = partition({ ...material, authorization });
+        return partBriefs(kind, { ...given, wrapper: openReview(given) }, append(instance, kind, ...planLine(kind, given, { counted, tickets, interval, intervalSource, authorization, cap, parts })));
+      }
     }
-    const wrapper = openReview(given), retryReason = reasonOf(triedOf(kept, reviewer, { counted }).at(-1));
-    const asked = askedOf(kind, given, { wrapper, attempt: briefs.length + 1, tickets, diff, interval, retryReason, context });
+    openReview(given);
     return { ...writeBrief(kind, given, briefs, asked, { intervalSource, counted, ...(kind === KINDS.outside ? { replaced: found.replaced } : {}) }, decided, spotReview), ...(notice ? { notice } : {}) };
   } catch (error) { return refuse(kind, error); }
 }
@@ -397,7 +400,7 @@ function judging(options, kind) {
   if (plan) {
     const { number, latest, waiting } = namedPart(partStates(plan, { kept: period.kept, briefs, id: period.id }), options.part, `${reviewer}'s ${kind.label}`);
     need(waiting, `Part ${number} of ${reviewer}'s ${kind.label} has ${latest ? 'no brief that waits for a judgment' : `no brief for ${period.id}`}; brief it with: rw-batch.mjs ${kind.name}-brief${by(kind, reviewer)} --instance <instance-root>, and dispatch the reviewer with that brief`);
-    return { ...period, brief: latest, plan };
+    return { ...period, briefs, brief: latest, plan };
   }
   need(options.part === undefined, `${reviewer}'s ${kind.label} is not in parts; run the command again without --part. Nothing was recorded`);
   const brief = briefs.at(-1);
@@ -442,11 +445,13 @@ function record(kind, { instance, review, id, kept, brief, plan }, reviewer, jud
 const commandOf = (kind, { part }) => `${kind.name}${part ? ` --part ${part.number}` : ''}`;
 function judgeOf(kind, { teamRoot, instanceRoot, reviewer, part, transcript, report: given, meter, projectsRoot = projectsOf() }) {
   try {
-    const context = judging({ teamRoot, instanceRoot, reviewer, part }, kind), { brief, product, id, kept } = context;
+    const context = judging({ teamRoot, instanceRoot, reviewer, part }, kind), { brief, product, id, kept, plan } = context;
     const briefFile = briefFileOf(context.instance, id, reviewer, brief.attempt), title = heading(kind, reviewer, id, brief.attempt);
     let text, file; try { text = readFileSync(transcript, 'utf8'); file = realpathSync(transcript); } catch { need(false, `${plain(transcript)} cannot be read; nothing was recorded`); }
     const fileDigest = bytesDigest(text);
     need(!kept.some(line => line.id === id && line.transcript?.digest === fileDigest), 'This transcript was already judged; nothing was recorded');
+    if (plan) refuseSibling({ briefs: context.briefs, brief, file: plain(file), command: number => `rw-batch.mjs ${commandOf(kind, { part: { number } })}${by(kind, reviewer)}`,
+      carried: ({ attempt }) => dispatchOf(file, heading(kind, reviewer, id, attempt), briefFileOf(context.instance, id, reviewer, attempt)).carries });
     judgeFirst({ projectsRoot, wrapper: brief.wrapper, heading: title, briefFile, since: brief.madeAt, file, reviewer, command: commandOf(kind, brief) });
     const moved = changedSince(product, brief);
     need(!moved.length, `${moved.slice(0, 5).map(plain).join(', ')} changed since the brief; brief again with: rw-batch.mjs ${kind.name}-brief${by(kind, reviewer)} --instance <instance-root>`);

@@ -15,7 +15,10 @@ export const sealed = body => ({ ...body, digest: digest(body) });
 
 // The lines and the briefs of the reviews between batches; `kind` is an entry of KINDS in review-periodic.mjs.
 export function linesOf(instance, kind) {
-  let text; try { text = readFileSync(join(instance, kind.file), 'utf8'); } catch { return []; }
+  let text; try { text = readFileSync(join(instance, kind.file), 'utf8'); } catch (error) {
+    need(error.code === 'ENOENT', `${kind.file} cannot be read (${error.code ?? error.message}) though it is there, so what it records cannot be counted. Make it readable or restore it, then run the command again`);
+    return [];
+  }
   const kept = text.split('\n').filter(Boolean).map(line => { try { return JSON.parse(line); } catch { return null; } });
   need(kept.at(-1) !== null || kept.slice(0, -1).some(line => !intact(line, kind.line)),
     `The last line of ${kind.file} is incomplete, a write that did not finish; remove that line (the review it was recording becomes due again)`);

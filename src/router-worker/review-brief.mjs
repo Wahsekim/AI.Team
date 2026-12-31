@@ -54,8 +54,9 @@ export const bounded = sections => {
 };
 // The brief kept in the team folder, and the short prompt the PM dispatches the reviewer with: the reviewer Reads the
 // file, and the judging rebuilds the brief from those Reads in the transcript.
+export const keptText = (body, briefDigest) => `${body}\nbriefDigest: ${briefDigest}\n`;
 export function keepBrief(file, body, briefDigest) {
-  const brief = `${body}\nbriefDigest: ${briefDigest}\n`;
+  const brief = keptText(body, briefDigest);
   mkdirSync(dirname(file), { recursive: true }); writeFileSync(`${file}.tmp`, brief); renameSync(`${file}.tmp`, file);
   return { brief, file, prompt: briefPrompt(file, brief, briefDigest) };
 }

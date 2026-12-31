@@ -121,7 +121,7 @@ function firstUserOf(file) {
   } finally { closeSync(fd); }
 }
 // When a dispatch began, and whether it carries the brief whose first line is `heading`, kept in `briefFile`.
-const dispatchOf = (file, heading, briefFile) => { const first = firstUserOf(file); return { file, at: typeof first?.timestamp === 'string' ? first.timestamp : '', carries: carries(textOf(first?.message?.content), heading, briefFile) }; };
+export const dispatchOf = (file, heading, briefFile) => { const first = firstUserOf(file); return { file, at: typeof first?.timestamp === 'string' ? first.timestamp : '', carries: carries(textOf(first?.message?.content), heading, briefFile) }; };
 const earlier = (a, b) => a.at < b.at || (a.at === b.at && a.file < b.file);
 const foldersOf = dir => { try { return readdirSync(dir, { withFileTypes: true }).filter(entry => entry.isDirectory()).map(entry => join(dir, entry.name)); } catch { return []; } };
 // A file clock coarser than the brief's (FAT keeps two seconds) must not hide a transcript written just after the brief.

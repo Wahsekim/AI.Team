@@ -1,11 +1,12 @@
 import { join } from 'node:path';
+import { digest } from '../loop/contracts.mjs';
 import { git, gitRun } from './lease.mjs';
 import { ARCHIVE, plain } from './batch-files.mjs';
 import { intact } from './batch-record.mjs';
 import { contentOf } from './product-state.mjs';
 import { linksOf, readingOf } from './read-coverage.mjs';
 import { need, readJSON } from './review-periodic-records.mjs';
-import { fenced, lines, REPORT, OPEN_RULE, toOpen, bounded, cutContext, overCap, DIFF_CAP } from './review-brief.mjs';
+import { fenced, lines, REPORT, OPEN_RULE, toOpen, bounded, cutContext, overCap, keptText, DIFF_CAP } from './review-brief.mjs';
 
 // The text of the brief of a review between batches, and what Git gives for it; `kind` is an entry of KINDS in review-periodic.mjs.
 export const heading = (kind, reviewer, id, attempt) => `# ${kind.title}: ${reviewer}, ${kind.unit} ${id}, attempt ${attempt}`;
@@ -25,7 +26,7 @@ export function render({ kind, reviewer, id, attempt, interval, tickets, diff, p
   const outside = kind.name === 'outside', ticketText = tickets.map(item => ticketSection(kind, product, item)).join('\n\n');
   return bounded([heading(kind, reviewer, id, attempt),
     outside ? `You review as ${reviewer} commits made on the product outside the kit's batches: no ticket froze them and no batch review read them. Each commit's diff is below, after the commits; this brief holds no verification output. The diff shows what a commit changed; the rules are judged on the files as they stand now, so open every file listed. You write nothing in the product and run no shell command. Follow the protocol.`
-      : `You review as ${reviewer} what the team committed since your last periodic review (one every ${interval} committed tickets), less what a triggered review of yours passed. ${part ? `The review is over one call's room and made in parts: you read part ${part.number} of ${part.of}, and each other part is read apart. ` : ''}This brief holds no diff and no verification output: open the files. You write nothing in the product and run no shell command. Follow the protocol.`,
+      : `You review as ${reviewer} what the team committed since your last periodic review (one every ${interval} committed tickets), less what a triggered review of yours passed. ${part ? `The review is over one call's room and made in parts: you read part ${part.number} of ${part.of}${part.of > 1 ? ', and each other part is read apart' : ', which is all of it'}. ` : ''}This brief holds no diff and no verification output: open the files. You write nothing in the product and run no shell command. Follow the protocol.`,
     ...(retryReason ? ['## Why you are dispatched again', `Your earlier attempt was refused by the kit: ${retryReason}. This attempt is the last one.`] : []),
     '## Protocol', protocol.trim(), "## Your wrapper's reading list", reading, outside ? '## Commits made outside the kit' : '## Committed tickets', ticketText, ...(outside ? ['## Diff of each commit, against its first parent', diff] : []),
     '## Rules to check, for each ticket: pass, fail or not-checked, with file and line', lines(rules.map(rule => `${rule.id}: ${rule.text}`)),
@@ -75,8 +76,12 @@ export function ticketsOf({ instance, product, reviewer, scope, changedOf, trigg
 }
 // The ticket with its paths as they stand now: what the reviewer opens and what the judging compares.
 export const pinned = (product, item, readCoverage) => ({ ...item, flaggedFiles: readCoverage ? item.changedPaths : [], content: contentOf(product, item.changedPaths), links: linksOf(product, item.changedPaths) });
-// What the planner measures a brief by: each ticket's section and files, and the rest of the brief, of which `asked` is what render takes.
-export const materialOf = asked => ({ briefBytes: Buffer.byteLength(asked.kind.render({ ...asked, tickets: [] })),
-  tickets: asked.tickets.map(item => ({ id: item.id, briefBytes: Buffer.byteLength(`${ticketSection(asked.kind, asked.product, item)}\n\n`), files: item.flaggedFiles.map(path => readingOf(asked.product, item, path)) })) });
+// What the planner measures a review by, of which `asked` is what render takes for one brief: the files each ticket has to open,
+// the bytes of that brief as it is written, and those of the brief of a part, the first dispatch of a plan.
+export function materialOf(asked) {
+  const bytesOf = given => { const body = given.kind.render(given); return Buffer.byteLength(keptText(body, digest(body))); };
+  return { tickets: asked.tickets.map(item => ({ id: item.id, files: item.flaggedFiles.map(path => readingOf(asked.product, item, path)) })), briefBytes: bytesOf(asked),
+    partBytes: (tickets, part) => bytesOf({ ...asked, attempt: asked.attempt + part.number - 1, retryReason: null, part, tickets: asked.tickets.filter(item => tickets.some(ticket => ticket.id === item.id)) }) };
+}
 // The tickets of a sealed part, whose paths the plan holds: a commit no branch reaches any more keeps its own.
 export const sealedTickets = (instance, product, part) => part.scope.map(({ ticket, runs, shas, changedPaths }) => pinned(product, { id: ticket, ...statedOf(instance, product, { ticket, sha: shas[0], runId: runs[0] ?? null }), runs, shas, changedPaths, because: [] }, true));

@@ -2,19 +2,20 @@
 // and counted once each part has an outcome.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileSync, mkdirSync, rmSync } from 'node:fs';
+import { writeFileSync, mkdirSync, renameSync, rmSync } from 'node:fs';
 import { join, basename } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { abortBatch } from '../src/router-worker/batch-abort.mjs';
-import { periodicBrief, judgePeriodic, recordPeriodicNoAnswer, periodicDue } from '../src/router-worker/review-periodic.mjs';
+import { recordDelivery } from '../src/router-worker/batch-deliver.mjs';
+import { periodicBrief, judgePeriodic, recordPeriodicNoAnswer, periodicDue, scanBrief } from '../src/router-worker/review-periodic.mjs';
 import { partition, estimateOf, capOf, CONTEXT_TOKENS, MEDIA_TOKENS } from '../src/router-worker/review-periodic-parts.mjs';
 import { reviewEntryReport } from '../src/router-worker/review-entries.mjs';
 import { git } from './fixtures/router-worker/standing-team.mjs';
 import { refusal, ticket, batchOf, live, runBatch, edits, transcriptOf, codePassed } from './fixtures/router-worker/review.mjs';
 import { markNotMetered } from '../src/router-worker/batch-settle.mjs';
 
-const text = (path, size) => ({ path, kind: 'text', size }), entry = (id, ...files) => ({ id, briefBytes: 400, files });
-const plan = (tickets, more = {}) => partition({ tickets, briefBytes: 40000, authorization: 300000, ...more });
+const text = (path, size) => ({ path, kind: 'text', size }), entry = (id, ...files) => ({ id, files });
+const plan = (tickets, more = {}) => partition({ tickets, partBytes: held => 40000 + 400 * held.length, authorization: 300000, ...more });
 const numbers = ({ parts }) => parts.map(part => part.tickets);
 
 test('the cap is half the authorization, and never over the room measured for one call', () => {
@@ -28,11 +29,11 @@ test('material that fits one call is one part, estimated from the text to open, 
 
 test('a path several tickets of a part changed counts once; a file the reading rule leaves closed counts nothing', () => {
   const closed = ['link', 'deleted', 'binary', 'misnamed', 'large'].map(kind => ({ path: `x.${kind}`, kind, size: 9e6 }));
-  assert.equal(estimateOf([entry('T-1', text('a.js', 100000)), entry('T-2', text('a.js', 100000), ...closed)], 0), 30000 + 200);
+  assert.equal(estimateOf([entry('T-1', text('a.js', 100000)), entry('T-2', text('a.js', 100000), ...closed)], 800), 30000 + 200);
 });
 
 test('a ticket joins the part where it adds least, and opens a new one when it fits in none', () => {
-  const found = plan([entry('T-1', text('a.js', 250000)), entry('T-2', text('b.js', 250000)), entry('T-3', text('b.js', 250000), text('c.js', 10000)), entry('T-4', text('d.js', 10000))]);
+  const found = plan([entry('T-1', text('a.js', 250000)), entry('T-2', text('b.js', 250000), text('s.js', 40000)), entry('T-3', text('s.js', 40000), text('c.js', 10000)), entry('T-4', text('d.js', 10000))]);
   assert.deepEqual(numbers(found), [['T-1', 'T-4'], ['T-2', 'T-3']]);
 });
 
@@ -164,7 +165,6 @@ test('a judgment names its part: none, an unknown one and one that is over are r
 
 test('parts dispatched together are judged in any order, each from its own transcript', async t => {
   const { f } = await split(t), made = f.make(), files = made.parts.map(part => transcriptOf(f, part));
-  assert.match(refusal(f.periodic(2, files[0])).reason, /which the transcript given does not carry.*periodic --part 2 --reviewer security --transcript/);
   assert.deepEqual([3, 1, 2].map(part => f.periodic(part, files[part - 1]).outcome), ['accepted', 'accepted', 'accepted']);
   assert.deepEqual(f.kept().slice(1).map(line => [line.part.number, line.briefAttempt]), [[3, 3], [1, 1], [2, 2]]);
   assert.match(refusal(f.make()).reason, /is over \(each of its 3 parts has an outcome\)/);
@@ -208,4 +208,136 @@ test('the commands print the parts and take --part', async t => {
   const silent = run('periodic', '--no-answer', 'none came', '--reviewer', 'security', '--part', '2');
   assert.deepEqual([silent.status, JSON.parse(silent.stdout).part.number], [2, 2], silent.stderr);
   assert.equal(run('outside', '--no-answer', 'none came', '--reviewer', 'security', '--part', '2').status, 1, 'only a periodic review is made in parts');
+});
+
+test('a review of one ticket over the cap is a plan of one oversized part, due until that part has an outcome, whatever an abort or the interval says', async t => {
+  const { f, shas, excluded } = await split(t, { count: 1 }); authorize(f, 100000);
+  const made = f.make(); assert.equal(made.errors, undefined, JSON.stringify(made.errors));
+  const [line, ...rest] = f.kept();
+  assert.deepEqual([line?.outcome, line?.cap, line?.parts.map(part => [part.number, part.counted, part.oversized]), line?.excluded, rest], ['planned', 50000, [[1, shas, true]], excluded, []]);
+  assert.match(made.listing, /part 1 of 1: commit-[a-f0-9]{12}; about \d+ tokens, OVERSIZED/);
+  assert.match(refusal(f.periodic(null, transcriptOf(f, made.parts[0]))).reason, /name one with --part <k>/);
+  assert.equal(abortBatch(f.common).errors, undefined); interval(f, 75); authorize(f, 300000);
+  assert.deepEqual(f.due(), [{ reviewer: 'security', pending: 3, unfinished: { left: 1, of: 1 } }]);
+  assert.equal(refusal(await next(f))?.code, 'PERIODIC_REVIEW_DUE');
+  const again = f.make();
+  assert.deepEqual([again.parts.length, again.parts[0].record.part.plan, f.kept().length], [1, line.digest, 1]);
+  accepted(f, again.parts[0]);
+  interval(f, 1); assert.deepEqual(f.due(), []); assert.equal(f.state(), 'closed');
+});
+
+test('an authorization under the fixed text of the brief alone still seals a plan, each ticket an oversized part', async t => {
+  for (const count of [1, 2]) {
+    const { f, shas } = await split(t, { count, size: 1000 }); authorize(f, 1);
+    const made = f.make(); assert.equal(made.errors, undefined, JSON.stringify(made.errors));
+    assert.deepEqual([f.kept()[0]?.cap, f.kept()[0]?.parts.map(part => [part.counted, part.oversized])], [0, shas.map(sha => [[sha], true])]);
+    made.parts.forEach(part => accepted(f, part));
+    interval(f, 1); assert.deepEqual(f.due(), []);
+  }
+});
+
+const tokensOf = (size, made) => Math.ceil(size * 0.3 + Buffer.byteLength(made.brief) / 4);
+
+test('the estimate is that of the brief written: a whole brief exactly at the cap is not divided, one token over it is', async t => {
+  const { f } = await split(t, { count: 1 }), whole = f.make(), estimate = tokensOf(250000, whole);
+  for (const [authorization, planned] of [[2 * estimate, false], [2 * estimate - 2, true]]) {
+    assert.equal(abortBatch(f.common).errors, undefined); authorize(f, authorization);
+    const made = f.make(); assert.equal(made.errors, undefined, JSON.stringify(made.errors));
+    assert.deepEqual([Boolean(made.parts), f.kept().length], [planned, planned ? 1 : 0], `authorization ${authorization}`);
+  }
+});
+
+test('the estimate of a part, in the plan and in the listing, is that of the brief written for it', async t => {
+  const { f } = await split(t), made = f.make(), expected = made.parts.map(part => tokensOf(250000, part));
+  assert.deepEqual(made.parts.map(part => part.estimate), expected);
+  assert.deepEqual(f.kept()[0].parts.map(part => part.estimate), expected);
+});
+
+test('the transcript of another part is refused before anything is recorded, and is still judged for its own part', async t => {
+  const { f } = await split(t), made = f.make(), first = transcriptOf(f, made.parts[0]);
+  const reason = refusal(f.periodic(2, first))?.reason ?? 'recorded';
+  assert.match(reason, /is the dispatch of part 1, .*rw-batch\.mjs periodic --part 1 --reviewer security --transcript \S+agent-\S+\.jsonl --instance <instance-root>.*Nothing was recorded/);
+  assert.equal(f.kept().length, 1, 'the plan only');
+  assert.match(refusal(f.silent(1)).reason, /holds a report/, 'part 1 has its answer');
+  assert.equal(f.periodic(1, first).outcome, 'accepted');
+  assert.deepEqual([f.silent(2)].map(line => [line.outcome, line.attempt]), [['refused', 1]], 'part 2 has both its attempts');
+});
+
+test('after a rebrief has moved the numbers of the briefs, the transcript of another part is still told by its heading or its file', async t => {
+  const { f } = await split(t), made = f.make();
+  assert.equal(f.silent(1).outcome, 'refused');
+  const [again] = f.make().parts, byPath = transcriptOf(f, again, { prompt: `Read ${again.file} and follow it.` });
+  assert.deepEqual([again.number, again.record.attempt], [1, 4]);
+  for (const given of [byPath, transcriptOf(f, again)]) assert.match(refusal(f.periodic(2, given))?.reason ?? 'recorded', /is the dispatch of part 1, .*periodic --part 1 /);
+  const third = transcriptOf(f, made.parts[2]);
+  writeFileSync(join(f.product, 'src/part3.js'), 'changed since\n');
+  assert.deepEqual(f.make().parts.map(part => [part.number, part.record.attempt]), [[3, 5]]);
+  assert.match(refusal(f.periodic(2, third))?.reason ?? 'recorded', /is the dispatch of part 3, under its brief 3.*brief 5/, 'a brief made again since');
+  assert.equal(f.kept().length, 2, 'the plan and the attempt without an answer');
+});
+
+test('a review ledger that is there and cannot be read is not an empty one: before and the periodic commands refuse and name it', async t => {
+  const { f } = await split(t), made = f.make(), dispatched = transcriptOf(f, made.parts[1]);
+  accepted(f, made.parts[0]); assert.equal(abortBatch(f.common).errors, undefined); interval(f, 75);
+  for (const file of ['reviews/periodic.jsonl', 'reviews/outside.jsonl']) {
+    const path = join(f.root, file), aside = `${path}.aside`, there = file.includes('periodic');
+    if (there) renameSync(path, aside);
+    mkdirSync(path);
+    for (const refused of [await next(f), ...(there ? [f.make(), f.periodic(2, dispatched)] : [])]) assert.ok(refusal(refused)?.reason.includes(`${file} cannot be read (EISDIR) though it is there`), JSON.stringify(refused.errors ?? refused));
+    rmSync(path, { recursive: true }); if (there) renameSync(aside, path);
+  }
+  assert.equal(refusal(await next(f)).code, 'PERIODIC_REVIEW_DUE', 'read again, the plan is unfinished');
+});
+
+test('an unreadable scan ledger refuses the scan and holds no batch; a ledger that is absent is an empty one', async t => {
+  const { f } = await split(t); interval(f, 75);
+  mkdirSync(join(f.root, 'reviews/scan.jsonl'), { recursive: true });
+  assert.match(refusal(scanBrief(f.common)).reason, /reviews\/scan\.jsonl cannot be read \(EISDIR\) though it is there/);
+  rmSync(join(f.root, 'reviews/periodic.jsonl'), { force: true });
+  assert.deepEqual(f.due(), []);
+  const opened = await next(f); assert.equal(opened.errors, undefined, JSON.stringify(opened.errors));
+});
+
+test('a smoke batch runs beside a review in parts, which refuses its commands meanwhile and has its boundary back', async t => {
+  const { f } = await split(t), made = f.make(), boundary = '.claude/rw-write-boundary.json';
+  accepted(f, made.parts[0]);
+  const held = f.read(boundary), second = transcriptOf(f, made.parts[1]), kept = f.kept(), note = 'docs/kit-smoke/note-20261202t100001.md';
+  const { open } = await runBatch(f, [ticket('SMOKE-1', [note])], edits([note]));
+  assert.equal(JSON.parse(f.read(boundary)).suspended.runId, made.parts[0].record.id);
+  for (const refused of [f.make(), f.periodic(2, second), f.silent(3)]) assert.ok(refusal(refused).reason.startsWith(`A batch is open, the smoke ${open.runId};`), refusal(refused).reason);
+  codePassed(f); assert.equal(f.resolve().errors, undefined);
+  assert.equal(f.read(boundary), held);
+  assert.equal(f.commit().errors, undefined);
+  assert.deepEqual([f.kept(), f.due()], [kept, [{ reviewer: 'security', pending: 5, unfinished: { left: 2, of: 3 } }]]);
+  assert.equal(f.periodic(2, second).outcome, 'accepted'); accepted(f, made.parts[2]);
+  assert.deepEqual(f.due(), []);
+});
+
+test('a delivery abandoned during a plan leaves the plan as it was sealed, and its reviewer due until each part has an outcome', async t => {
+  const { f } = await split(t, { count: 1 }); interval(f, 75);
+  const { open } = await runBatch(f, [ticket('T-02', ['src/list/view.js'])], { 'src/list/view.js': big(250000) });
+  codePassed(f); assert.equal(f.resolve().errors, undefined); const done = f.commit(); assert.equal(done.errors, undefined, JSON.stringify(done.errors));
+  assert.equal(markNotMetered({ ...f.common, reason: 'fixture', runId: open.runId }).errors, undefined);
+  interval(f, 4); const made = f.make(), part = made.parts.find(entry => entry.record.tickets[0].id === 'T-02');
+  assert.equal(made.parts.length, 2); accepted(f, made.parts.find(entry => entry !== part));
+  assert.equal(abortBatch(f.common).errors, undefined);
+  assert.equal(recordDelivery({ ...f.common, runId: open.runId, state: 'abandoned', note: 'scratch branch deleted' }).errors, undefined);
+  assert.deepEqual(f.due(), [{ reviewer: 'security', pending: 3, unfinished: { left: 1, of: 2 } }], 'under the interval, and due');
+  const again = f.make();
+  assert.deepEqual(again.parts.map(entry => [entry.number, entry.record.counted]), [[part.number, [done.commits[0].sha]]]);
+  accepted(f, again.parts[0]);
+  interval(f, 1); assert.deepEqual(f.due(), []);
+});
+
+test('a whole brief waiting at the upgrade is judged as it was made, though its material is now over the cap; refused, it is made again in parts', async t => {
+  for (const outcome of ['accepted', 'refused']) {
+    const { f, shas } = await split(t, { count: 2, size: 200000 }), made = f.make();
+    assert.ok(made.prompt && !made.parts); authorize(f, 200000);
+    assert.match(refusal(f.make()).reason, /brief 1 has no judged transcript/);
+    const judged = f.periodic(null, transcriptOf(f, made, outcome === 'refused' ? { reads: [] } : {}));
+    assert.deepEqual([judged.outcome, judged.part, f.kept().length], [outcome, undefined, 1], JSON.stringify(judged));
+    if (outcome === 'accepted') { interval(f, 1); assert.deepEqual(f.due(), []); continue; }
+    assert.deepEqual(f.make().parts.map(part => [part.number, part.record.attempt, part.record.counted]), shas.map((sha, i) => [i + 1, i + 2, [sha]]));
+    assert.deepEqual([f.silent(1)].map(line => [line.outcome, line.attempt]), [['refused', 1]]);
+  }
 });

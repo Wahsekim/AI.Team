@@ -129,7 +129,11 @@ findings: [{ticket, shas, verdict, fails, finding, fix?, control?}], at,
 digest}`. A line changed by hand refuses `before` and
 the periodic commands. A last line that a write did not finish refuses them
 too, and the refusal names the recovery: remove that line, and the review it
-was recording becomes due again.
+was recording becomes due again. A ledger that is there and cannot be read
+(`periodic.jsonl` or `outside.jsonl`, from which the count is derived) refuses
+`before` and is named; an unreadable `periodic.jsonl` also refuses
+`periodic-brief` and `periodic`. Only an absent ledger is an empty one. An
+unreadable `scan.jsonl` refuses the scan commands and holds no batch.
 The brief is kept, sealed per attempt, in `rw-periodic-review-<reviewer>.json`:
 `{id, reviewer, wrapper, attempt, briefDigest, madeAt, interval, intervalSource, counted,
 tickets: [{id, runs, shas, changedPaths, flaggedFiles, content, links}], ruleIds,
@@ -151,7 +155,7 @@ above, and nothing says parts.
   and every evidence rule still passed.
 - **Estimate of a part.** 0.3 tokens for each byte of text the reading rule asks
   to open (300,000 tokens per megabyte of ranged Reads), 5,000 tokens for each
-  media file, and the part's rendered brief at 4 bytes per token. A path that
+  media file, and the part's brief, as it is written, at 4 bytes per token. A path that
   several tickets of the part changed counts once. A file that is not opened
   counts nothing.
 - **Cap.** The smaller of half of `authorizationPerReviewerCall` and 150,000
@@ -164,7 +168,10 @@ above, and nothing says parts.
 - **Packing.** The tickets are taken in commit order. Each goes to the part where
   it adds least among those it fits in, and opens a new part when it fits in
   none. A single ticket over the cap is a part of its own, flagged `oversized`.
-  One reviewer still reads it whole.
+  One reviewer still reads it whole. A review of one such ticket is a plan of one
+  part, sealed, briefed and judged as any other part. When the authorization is so
+  small that the fixed text of a brief is over the cap, each ticket is an
+  oversized part.
 - **The plan is sealed once.** The first `periodic-brief` of the review appends a
   line with outcome `planned` to `reviews/periodic.jsonl`: `{..., outcome:
   "planned", briefAttempt: null, interval, intervalSource, authorization, cap,
@@ -185,6 +192,9 @@ above, and nothing says parts.
   `periodic --reviewer R --part <k> ...`, or `periodic --no-answer "<reason>"
   --reviewer R --part <k>`. Without `--part`, with an unknown one, or with one
   that has an outcome, the command refuses and prints the parts with their state.
+  A transcript that carries the brief of another part, by its heading or its
+  file, is refused before anything is recorded. No attempt is used, and the
+  refusal names the part it belongs to and the command that judges it.
 - **Taking a review up again.** `periodic-brief` uses the unfinished plan, under
   the open period id or a new one. It applies the reading rule to the sealed
   paths as they stand now and estimates the part again. A part that grew over the

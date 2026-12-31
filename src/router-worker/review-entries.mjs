@@ -30,9 +30,7 @@ function batchCalls(instance) {
 }
 // Attempts at a part are counted per part, so a part's call is named by its brief's number, as its pm-decisions.md line prints it.
 // A line with no brief (nothing to review, not triggered) dispatched no reviewer.
-const unread = (instance, file) => { try { readFileSync(join(instance, file)); return false; } catch (error) { return error.code !== 'ENOENT'; } };
 const betweenCalls = instance => linesByKind(instance).map(found => found.problem ? { problem: found.problem }
-  : unread(instance, found.file) ? { problem: `${found.file} cannot be read: its reviewer calls were not matched` }
   : { calls: found.lines.filter(line => line.briefAttempt !== null).map(line => ({ id: line.id, reviewer: line.reviewer, attempt: line.part ? line.briefAttempt : line.attempt, date: line.at.slice(0, 10) })) });
 
 // Each entry that names a call, the archives included: an entry is the text under one `## [NNN]` header, and its first Review line is its call.
