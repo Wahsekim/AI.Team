@@ -180,6 +180,11 @@ One row stands for one reviewer and one kind of review: batch, periodic,
 outside or deepening scan. Batch calls to the external reviewer have a row of
 their own.
 
+A periodic review made in parts is one call per dispatch in the table. Under the
+table each such review has a line with its total: its parts and how many have no
+outcome, its calls and how many brought no accepted report, and its tokens, with
+the calls that were not measured. The total reads "at least" when there are any.
+
 Under the table, each `AMBER` concern that `--pass-amber` passed is listed with
 its batch, ticket, reviewer and finding, from `reviews/amber-concerns.jsonl`.
 These are the PM's, not owner to-dos. A concern leaves the list when the PM

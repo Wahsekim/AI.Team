@@ -362,3 +362,18 @@ test('a changed record of concerns is named, and the reviewer table is still dra
 test('an instance with no review recorded has no table', () => {
   assert.doesNotMatch(page(instance()), /<div class="review-yield"/)
 })
+
+test('each dispatch of a periodic review in parts is a call, and the review has its total, with the attempts that brought nothing and those not measured', () => {
+  const inst = instance(), at = '2026-10-20T08:00:00.000Z', stage = 'periodic-review'
+  const planned = seal({ schemaVersion: 1, stage, id: 'periodic-1', reviewer: 'security', outcome: 'planned', attempt: null, briefAttempt: null, at, counted: [], excluded: [], findings: [], tokens: null, parts: [{ number: 1, counted: [] }, { number: 2, counted: [] }, { number: 3, counted: [] }] })
+  mkdirSync(join(inst, 'reviews'), { recursive: true })
+  writeFileSync(join(inst, 'reviews/periodic.jsonl'), `${JSON.stringify(planned)}\n`)
+  const part = (number, briefAttempt, outcome, tokens) => addLine(inst, 'periodic', stage, { reviewer: 'security', outcome, briefAttempt, tokens, transcript: { file: file(`part-${briefAttempt}`) }, part: { number, of: 3, plan: planned.digest } })
+  part(1, 1, 'accepted', 100000); part(2, 2, 'refused', null); part(2, 3, 'accepted', 120000)
+  addLine(inst, 'periodic', stage, { reviewer: 'architect', outcome: 'accepted', tokens: 50000 })
+  assert.deepEqual(rowsOf(inst), [row('architect', 'periodic', { tokens: 50000 }), row('security', 'periodic', { calls: 3, tokens: 220000, unmeasured: 1 })])
+  assert.deepEqual(collect(inst, OPTS).reviewYield.inParts, [{ id: 'periodic-1', reviewer: 'security', parts: 3, left: 1, calls: 3, failed: 1, tokens: 220000, unmeasured: 1 }])
+  const html = page(inst)
+  assert.match(html, /<tr data-in-parts>.*Security.*3<span class="muted">, 1 left<\/span>.*3<span class="muted">, 1 with no accepted report<\/span>.*at least 220,000<span class="muted">, 1 call not measured<\/span>/)
+  assert.doesNotMatch(page(instance()), /data-in-parts/)
+})

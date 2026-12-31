@@ -149,6 +149,12 @@ export const STRINGS = {
         columns: ['Batch', 'Ticket', 'Reviewer', 'Finding'],
         note: 'An AMBER concern fails no rule and holds no ticket. The PM acts on it or declines it, and it then leaves this list.',
       },
+      inParts: {
+        title: 'Periodic reviews made in parts, each in total',
+        columns: ['Review', 'Reviewer', 'Parts', 'Calls', 'Tokens · input + cache write'],
+        left: n => `${n} left`,
+        failed: n => `${n} with no accepted report`,
+      },
       problems: files => `Not counted: ${files} (changed, or not readable).`,
     },
   },

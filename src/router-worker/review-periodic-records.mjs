@@ -1,11 +1,12 @@
-import { readFileSync, readdirSync, lstatSync, mkdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, renameSync, readdirSync, lstatSync, mkdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { appendToLedger } from './ledger-append.mjs';
 import { digest } from '../loop/contracts.mjs';
 import { intact, Refusal } from './batch-record.mjs';
 import { briefFileOf } from './review-judge.mjs';
+import { keepBrief } from './review-brief.mjs';
 
-export const LEDGER = 'pm-decisions.md';
+export const LEDGER = 'pm-decisions.md', FINAL = ['accepted', 'not-obtained', 'nothing-to-review', 'not-triggered'];
 export const BRIEF_FILE = (kind, reviewer) => `rw-${kind.name}-review-${reviewer}.json`;
 export const need = (condition, reason) => { if (!condition) throw new Refusal(reason); };
 export const exists = path => Boolean(lstatSync(path, { throwIfNoEntry: false }));
@@ -40,6 +41,18 @@ export function briefsOf(instance, kind, reviewer, id) {
     `${BRIEF_FILE(kind, reviewer)} was changed; nothing was appended`);
   need(lastBriefLeft(instance, reviewer, id) <= kept.entries.length, `${file} lacks an attempt whose brief remains in reviews/briefs; no outcome was recorded. ${LOST}`);
   return kept.entries;
+}
+
+// Keeps one brief and its record, sealed, after the reviewer's earlier `entries` under this id.
+export function writeBrief(kind, { instance, review, reviewer, id, at }, entries, asked, { intervalSource, ...beside }, decided = {}, first = () => {}) {
+  const body = kind.render(asked), briefDigest = digest(body), { wrapper, attempt, interval, productHead, tickets, rules, retryReason } = asked;
+  const record = sealed({ schemaVersion: 1, stage: kind.briefStage, id, reviewer, wrapper, attempt, briefDigest, madeAt: at, interval, intervalSource, ...beside, ...(productHead ? { productHead } : {}),
+    tickets: tickets.map(({ id: ticket, runs, shas, changedPaths, flaggedFiles, content, links }) => ({ id: ticket, runs, shas, changedPaths, flaggedFiles, content, links })),
+    ruleIds: rules.map(rule => rule.id), adrs: review.adrs, ...decided, ...(retryReason ? { retryReason } : {}) });
+  first();
+  const made = keepBrief(briefFileOf(instance, id, reviewer, attempt), body, briefDigest), path = join(instance, BRIEF_FILE(kind, reviewer));
+  writeFileSync(`${path}.tmp`, JSON.stringify({ schemaVersion: 1, id, reviewer, entries: [...entries, record] }, null, 2) + '\n'); renameSync(`${path}.tmp`, path);
+  return { ...made, record };
 }
 
 function appendLedger(instance, kind, line) {

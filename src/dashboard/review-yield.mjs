@@ -2,6 +2,7 @@
 // YieldRow per reviewer and kind of review (shapes in model.mjs). Pure: the caller reads. Contract: docs/dashboard.md, "Reviewer table".
 import { UNAVAILABLE } from '../router-worker/external-call-shapes.mjs'
 import { decisionOf } from '../router-worker/scan-decisions.mjs'
+import { PLANNED, leftOf } from '../router-worker/review-periodic-parts.mjs'
 
 const KINDS = ['batch', 'periodic', 'outside', 'scan']
 const KIND_OF_LINE = { 'periodic-review': 'periodic', 'outside-review': 'outside', 'scan-review': 'scan' }
@@ -79,7 +80,7 @@ function lineCall(line, decided) {
   const findings = kind === 'scan'
     ? (line.candidates ?? []).map(({ id }) => (decided ? FATE_OF_CANDIDATE[decisionOf(decided, line.id, id)?.outcome] ?? 'pending' : 'not-recorded'))
     : line.findings.filter(finding => finding.verdict !== 'AMBER').map(() => 'not-recorded')
-  return { reviewer: line.reviewer, kind, external: false, outcome: line.outcome, tokens: line.tokens, findings, low: line.findings.filter(finding => finding.verdict === 'AMBER').length }
+  return { reviewer: line.reviewer, kind, external: false, outcome: line.outcome, tokens: line.tokens, plan: line.part?.plan, findings, low: line.findings.filter(finding => finding.verdict === 'AMBER').length }
 }
 
 function rowOf(calls) {
@@ -92,18 +93,31 @@ function rowOf(calls) {
   }
 }
 
-// `runs`: { entries, settlement } of each business run; `lines`: those of the reviews between batches; `decided`: the PM's
-// decisions on scan candidates (decisionsOf), or null when they cannot be read.
-export function yieldRows({ runs, lines, decided }) {
+function betweenCalls(lines, decided) {
   // A line with no brief (nothing to review, not triggered) dispatched no reviewer.
   const dispatched = lines.filter(line => line.briefAttempt !== null)
   // One transcript can be in several ledgers, so file order is not time order; lines with the same or no `at` keep it.
   const inTime = dispatched.toSorted((a, b) => (a.at ?? '').localeCompare(b.at ?? ''))
   // A line with no transcript shares its reading with no other line.
-  const lineCalls = [...Map.groupBy(inTime, line => line.transcript?.file ?? line).values()].flatMap(shared => {
+  return [...Map.groupBy(inTime, line => line.transcript?.file ?? line).values()].flatMap(shared => {
     const read = shared.map(line => lineCall(line, decided)), added = addedTokens(read)
     return read.map((call, i) => ({ ...call, tokens: added[i] }))
   })
-  const groups = Map.groupBy([...runs.flatMap(batchCalls), ...lineCalls], rowKey)
+}
+
+// `runs`: { entries, settlement } of each business run; `lines`: those of the reviews between batches; `decided`: the PM's
+// decisions on scan candidates (decisionsOf), or null when they cannot be read.
+export function yieldRows({ runs, lines, decided }) {
+  const groups = Map.groupBy([...runs.flatMap(batchCalls), ...betweenCalls(lines, decided)], rowKey)
   return [...groups].sort(([a], [b]) => a.localeCompare(b)).map(([, group]) => rowOf(group))
+}
+
+// The total of each periodic review made in parts, whose calls the rows above count one by one.
+export function reviewsInParts(lines) {
+  const calls = betweenCalls(lines, null)
+  return lines.filter(line => line.outcome === PLANNED).map(plan => {
+    const own = calls.filter(call => call.plan === plan.digest), measured = own.filter(call => call.tokens !== null)
+    return { id: plan.id, reviewer: plan.reviewer, parts: plan.parts.length, left: leftOf(lines, plan).length, calls: own.length, failed: own.filter(call => call.outcome !== 'accepted').length,
+      tokens: measured.length ? sum(measured, call => call.tokens) : null, unmeasured: own.length - measured.length }
+  })
 }
